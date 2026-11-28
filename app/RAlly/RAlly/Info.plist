@@ -47,6 +47,8 @@
 	<string>$(FISH_AUDIO_API_KEY)</string>
 	<key>MIXPANEL_TOKEN</key>
 	<string>$(MIXPANEL_TOKEN)</string>
+	<key>MIXPANEL_API_HOST</key>
+	<string>$(MIXPANEL_API_HOST)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

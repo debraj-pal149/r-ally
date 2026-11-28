@@ -3,6 +3,7 @@ import Foundation
 struct GeneratedCoachReport: Sendable {
     var report: CoachFieldReport
     var source: String
+    var usage: AnthropicUsage?
 }
 
 struct CoachFieldReport: Codable, Sendable {
@@ -26,7 +27,7 @@ final class CoachReportGenerator {
         guard client.isConfigured else {
             return GeneratedCoachReport(
                 report: fallbackReport(record: record, persona: persona),
-                source: "fallback"
+                source: "fallback", usage: nil
             )
         }
 
@@ -57,7 +58,7 @@ final class CoachReportGenerator {
             req.addValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             req.addValue("application/json", forHTTPHeaderField: "content-type")
             let body: [String: Any] = [
-                "model": "claude-haiku-4-5",
+                "model": "claude-haiku-5-5",
                 "max_tokens": 400,
                 "temperature": 0.8,
                 "system": sys,
@@ -67,7 +68,10 @@ final class CoachReportGenerator {
             let (data, _) = try await URLSession.shared.data(for: req)
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let content = json["content"] as? [[String: Any]],
-               let text = content.first?["text"] as? String {
+               let text = content.first?["text"] as? String,
+               let usageJSON = json["usage"] as? [String: Any],
+               let inputTokens = usageJSON["input_tokens"] as? Int,
+               let outputTokens = usageJSON["output_tokens"] as? Int {
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanJson: String = {
                     if let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") {
@@ -84,7 +88,7 @@ final class CoachReportGenerator {
                             athleteGrade: decoded.athleteGrade,
                             coachQuote: DashNormalizer.normalize(decoded.coachQuote)
                         ),
-                        source: "llm"
+                        source: "llm", usage: AnthropicUsage(input_tokens: inputTokens, output_tokens: outputTokens)
                     )
                 }
             }
@@ -94,7 +98,7 @@ final class CoachReportGenerator {
 
         return GeneratedCoachReport(
             report: fallbackReport(record: record, persona: persona),
-            source: "fallback"
+            source: "fallback", usage: nil
         )
     }
 

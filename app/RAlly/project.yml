@@ -92,6 +92,7 @@ targets:
         STRAVA_CLIENT_ID: $(STRAVA_CLIENT_ID)
         STRAVA_OAUTH_PROXY_URL: $(STRAVA_OAUTH_PROXY_URL)
         MIXPANEL_TOKEN: $(MIXPANEL_TOKEN)
+        MIXPANEL_API_HOST: $(MIXPANEL_API_HOST)
         CFBundleURLTypes:
           - CFBundleURLSchemes:
               - rally

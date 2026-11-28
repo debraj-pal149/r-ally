@@ -226,8 +226,9 @@ final class AccountController {
         target.didOnboard = false
         UserDefaults.standard.set(false, forKey: "didOnboard")
         UserDefaults.standard.set(false, forKey: AccountKeys.welcomeSeen)
-        UserDefaults.standard.set(true, forKey: AccountKeys.dayCoachPending)
-        target.route = .onboarding
+        RunCoach.markPending()
+        RunCoach.resetStep()
+        target.route = .welcome
         target.selectedTab = .run
     }
 

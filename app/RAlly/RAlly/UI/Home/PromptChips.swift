@@ -20,12 +20,15 @@ struct RallyCallSection: View {
                     .foregroundStyle(Theme.textMuted)
             }
 
+            // Content tiles = soft fills, not Liquid Glass (Apple: don't glass-stack rows).
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(RallyCallIntent.forActivity(model.activity)) { intent in
                     let on = model.selectedPrompt == intent.prompt
                     Button {
                         Haptics.tap()
-                        withAnimation(Theme.spring) { model.selectedPrompt = intent.prompt }
+                        withAnimation(Theme.spring) {
+                            model.selectedPrompt = on ? nil : intent.prompt
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(intent.title)
@@ -41,10 +44,9 @@ struct RallyCallSection: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
-                        .rallyGlass(
-                            on ? .tinted : .regular,
+                        .rallyRowFill(
                             in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                            tint: Theme.emberDeep
+                            accent: on ? Theme.emberDeep : nil
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -58,6 +60,10 @@ struct RallyCallSection: View {
                 }
             }
 
+            ForEach(model.customPrompts, id: \.self) { prompt in
+                customPromptCard(prompt)
+            }
+
             if showCustomRow {
                 Button {
                     Haptics.tap()
@@ -68,7 +74,7 @@ struct RallyCallSection: View {
                             Text("Write your own call")
                                 .font(Theme.body(13, .bold))
                                 .foregroundStyle(Theme.textPrimary)
-                            Text("Custom line for this bout only.")
+                            Text("Save a call and use it again next run.")
                                 .font(Theme.body(11))
                                 .foregroundStyle(Theme.textSecondary)
                         }
@@ -79,10 +85,9 @@ struct RallyCallSection: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .rallyGlass(
-                        isCustomOn ? .tinted : .regular,
+                    .rallyRowFill(
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                        tint: Theme.emberDeep
+                        accent: isCustomOn ? Theme.emberDeep : nil
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -102,14 +107,15 @@ struct RallyCallSection: View {
                         .font(Theme.body(17))
                         .lineLimit(3...6)
                         .padding(16)
-                        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .rallyRowFill(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .submitLabel(.done)
                     Button("Use this") {
                         Haptics.tap()
-                        model.selectedPrompt = model.customPrompt
+                        model.saveCustomPrompt(model.customPrompt)
                         custom = false
                     }
                     .buttonStyle(RallyButtonStyle())
+                    .disabled(model.customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .padding(24)
             }
@@ -121,6 +127,53 @@ struct RallyCallSection: View {
     private var isCustomOn: Bool {
         guard let selected = model.selectedPrompt, !selected.isEmpty else { return false }
         return !RallyCallIntent.forActivity(model.activity).contains { $0.prompt == selected }
+    }
+
+    private func customPromptCard(_ prompt: String) -> some View {
+        let on = model.selectedPrompt == prompt
+        return HStack(spacing: 10) {
+            Button {
+                Haptics.tap()
+                withAnimation(Theme.spring) { model.selectedPrompt = on ? nil : prompt }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("YOUR RALLY CALL")
+                        .font(Theme.label(9, .bold))
+                        .tracking(1.1)
+                        .foregroundStyle(on ? Theme.emberSoft : Theme.textMuted)
+                    Text(prompt)
+                        .font(Theme.body(13, .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(role: .destructive) {
+                Haptics.tap()
+                withAnimation(Theme.spring) { model.deleteCustomPrompt(prompt) }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Delete custom rally call")
+        }
+        .padding(12)
+        .rallyRowFill(
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+            accent: on ? Theme.emberDeep : nil
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(on ? Theme.ember.opacity(0.55) : Color.clear, lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
     }
 }
 

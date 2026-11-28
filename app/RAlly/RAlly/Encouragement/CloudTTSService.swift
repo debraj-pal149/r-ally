@@ -1,9 +1,78 @@
 import Foundation
 
+/// Shares one provider request across every simultaneous consumer of the same
+/// cache key. The provider task is cancelled only after its final waiter leaves.
+actor InFlightDataRequestPool {
+    private struct Entry {
+        let task: Task<Data, Error>
+        var waiters: Set<UUID>
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    func value(
+        for key: String,
+        operation: @escaping @Sendable () async throws -> Data
+    ) async throws -> (data: Data, joined: Bool) {
+        let waiterID = UUID()
+        let task: Task<Data, Error>
+
+        let joined: Bool
+        if var entry = entries[key] {
+            joined = true
+            entry.waiters.insert(waiterID)
+            entries[key] = entry
+            task = entry.task
+        } else {
+            joined = false
+            task = Task { try await operation() }
+            entries[key] = Entry(task: task, waiters: [waiterID])
+        }
+
+        do {
+            let data = try await withTaskCancellationHandler {
+                let value = try await task.value
+                try Task.checkCancellation()
+                return value
+            } onCancel: {
+                Task { await self.release(key: key, waiterID: waiterID, cancelWhenEmpty: true) }
+            }
+            release(key: key, waiterID: waiterID, cancelWhenEmpty: false)
+            return (data, joined)
+        } catch {
+            release(key: key, waiterID: waiterID, cancelWhenEmpty: true)
+            throw error
+        }
+    }
+
+    private func release(key: String, waiterID: UUID, cancelWhenEmpty: Bool) {
+        guard var entry = entries[key], entry.waiters.remove(waiterID) != nil else { return }
+        if entry.waiters.isEmpty {
+            if cancelWhenEmpty { entry.task.cancel() }
+            entries[key] = nil
+        } else {
+            entries[key] = entry
+        }
+    }
+}
+
 enum CloudTTSProvider: String, Sendable, CaseIterable {
     case fishAudio = "Fish Audio"
     case elevenLabs = "ElevenLabs"
     case appleFallback = "Apple Neural"
+}
+
+/// One delivery contract for both paid providers. Provider-specific values are
+/// calibrated equivalents; final rate and loudness are normalized by SpeechEngine.
+enum CloudVoiceDeliverySettings {
+    static let speakingSpeed = 1.0
+    static let fishVolumeDB = 7.0
+    static let normalizeLoudness = true
+    static let elevenStability = 0.40
+    static let elevenSimilarity = 0.90
+    static let elevenExpressiveness = 0.65
+    static let playbackRate: Float = 1.05
+    static let playbackVolume: Float = 1.0
 }
 
 struct CoachVoiceOption: Identifiable, Equatable, Sendable, Hashable {
@@ -41,6 +110,7 @@ actor CloudTTSService {
     private let session: URLSession
     private var memoryCache: [String: Data] = [:]
     private let fileManager = FileManager.default
+    private let requestPool = InFlightDataRequestPool()
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -67,7 +137,7 @@ actor CloudTTSService {
         return key.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Precedence: Fish Audio (if key present) > ElevenLabs (if key present & no Fish) > Apple Fallback
+    /// Preferred configured provider. Runtime synthesis uses Fish → ElevenLabs → Apple.
     nonisolated static var activeProvider: CloudTTSProvider {
         let fish = fishAudioKey()
         let eleven = elevenLabsKey()
@@ -84,41 +154,48 @@ actor CloudTTSService {
         activeProvider != .appleFallback
     }
 
+    nonisolated static func providerChain(fishKey: String, elevenKey: String) -> [CloudTTSProvider] {
+        var result: [CloudTTSProvider] = []
+        if !fishKey.isEmpty { result.append(.fishAudio) }
+        if !elevenKey.isEmpty { result.append(.elevenLabs) }
+        result.append(.appleFallback)
+        return result
+    }
+
     func synthesize(text: String, voiceId: String) async throws -> Data {
-        let provider = Self.activeProvider
-        let cacheKey = "\(provider.rawValue):\(voiceId):\(text)"
-
-        // 1. In-memory check
-        if let mem = memoryCache[cacheKey] {
-            return mem
+        try Task.checkCancellation()
+        let providers = Self.providerChain(fishKey: Self.fishAudioKey(), elevenKey: Self.elevenLabsKey())
+        var lastError: Error = CloudTTSError.noAPIKey
+        for provider in providers {
+            guard provider != .appleFallback else { break }
+            do { return try await synthesize(text: text, voiceId: voiceId, provider: provider) }
+            catch is CancellationError { throw CancellationError() }
+            catch { lastError = error; await RunCostLedger.shared.fallback() }
         }
+        throw lastError
+    }
 
-        // 2. Disk cache check
+    private func synthesize(text: String, voiceId: String, provider: CloudTTSProvider) async throws -> Data {
+        let cacheKey = "\(provider.rawValue):\(voiceId):\(text)"
+        if let mem = memoryCache[cacheKey] { await RunCostLedger.shared.cacheHit(memory: true); return mem }
         let diskURL = cacheURL(key: cacheKey)
         if let diskData = try? Data(contentsOf: diskURL), !diskData.isEmpty {
             memoryCache[cacheKey] = diskData
+            await RunCostLedger.shared.cacheHit(memory: false)
             return diskData
         }
-
-        // 3. Network fetch
-        let data: Data
-        switch provider {
-        case .fishAudio:
-            data = try await fetchFishAudio(text: text, voiceId: voiceId)
-        case .elevenLabs:
-            data = try await fetchElevenLabs(text: text, voiceId: voiceId)
-        case .appleFallback:
-            throw CloudTTSError.noAPIKey
+        let result = try await requestPool.value(for: cacheKey) { [self] in
+            let data = provider == .fishAudio
+                ? try await fetchFishAudio(text: text, voiceId: voiceId)
+                : try await fetchElevenLabs(text: text, voiceId: voiceId)
+            await RunCostLedger.shared.ttsNetwork(provider: provider, text: text)
+            return data
         }
-
-        guard !data.isEmpty else {
-            throw CloudTTSError.emptyResponse
-        }
-
-        // Store in cache
-        memoryCache[cacheKey] = data
-        try? data.write(to: diskURL, options: .atomic)
-        return data
+        if result.joined { await RunCostLedger.shared.dedupJoin() }
+        guard !result.data.isEmpty else { throw CloudTTSError.emptyResponse }
+        memoryCache[cacheKey] = result.data
+        try? result.data.write(to: diskURL, options: .atomic)
+        return result.data
     }
 
     nonisolated func prefetch(text: String, voiceId: String) {
@@ -160,15 +237,17 @@ actor CloudTTSService {
             "format": "mp3",
             "latency": "balanced",
             "prosody": [
-                "speed": 1.0,
-                "volume": 7.0,
-                "normalize_loudness": true
+                "speed": CloudVoiceDeliverySettings.speakingSpeed,
+                "volume": CloudVoiceDeliverySettings.fishVolumeDB,
+                "normalize_loudness": CloudVoiceDeliverySettings.normalizeLoudness
             ]
         ]
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else {
             throw CloudTTSError.invalidResponse
         }
@@ -201,16 +280,19 @@ actor CloudTTSService {
             "text": text,
             "model_id": "eleven_turbo_v2_5",
             "voice_settings": [
-                "stability": 0.40,
-                "similarity_boost": 0.90,
-                "style": 0.65,
+                "stability": CloudVoiceDeliverySettings.elevenStability,
+                "similarity_boost": CloudVoiceDeliverySettings.elevenSimilarity,
+                "style": CloudVoiceDeliverySettings.elevenExpressiveness,
+                "speed": CloudVoiceDeliverySettings.speakingSpeed,
                 "use_speaker_boost": true
             ]
         ]
 
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else {
             throw CloudTTSError.invalidResponse
         }

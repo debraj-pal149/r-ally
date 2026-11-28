@@ -57,26 +57,17 @@ struct CoachShareControls: View {
         isRendering = true
         errorText = nil
         defer { isRendering = false }
-        let theme = ShareStoryTheme.forRun(startedAt: record.startedAt) == .receiptDay ? "day" : "night"
+        let theme = ShareStoryTheme.forRun(startedAt: record.startedAt) == .day ? "day" : "night"
+        let message = ShareStoryCopy.message(record: record, report: report, persona: persona)
         if let image = await ShareStoryRenderer.renderImage(record: record, report: report, persona: persona) {
             shareImage = image
-            sharePayload = SharePayload(items: [image])
-            RallyAnalytics.shareCardReady(theme: theme, format: "image")
+            // Share both. Destinations that accept captions (WhatsApp, Messages,
+            // Mail, etc.) receive the copy alongside the high-resolution image.
+            sharePayload = SharePayload(items: [message, image])
+            RallyAnalytics.shareCardReady(theme: theme, format: "image_and_text")
         } else {
-            // Text fallback so share still works if ImageRenderer fails.
-            let text = """
-            R·ALLY COACH DEBRIEF · \(persona.name.uppercased())
-
-            \(report.headline)
-
-            \(report.debrief)
-
-            "\(report.coachQuote)"
-
-            Distance: \(Formatters.km(record.distanceM)) | Time: \(Formatters.clock(record.durationSec)) | Grade: \(report.athleteGrade)
-            """
             errorText = "Image render failed — sharing text instead."
-            sharePayload = SharePayload(items: [text])
+            sharePayload = SharePayload(items: [message])
             RallyAnalytics.shareCardReady(theme: theme, format: "text")
         }
     }

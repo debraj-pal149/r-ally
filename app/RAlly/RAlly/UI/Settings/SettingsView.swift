@@ -3,6 +3,7 @@ import AVFoundation
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var showAddDevice = false
     @State private var settingsWeightText = ""
 
@@ -21,6 +22,8 @@ struct SettingsView: View {
                     if StravaClient.isConfigured { stravaCard }
                     intensityCard
                     dataCard
+                    privacyCard
+                    aboutLinksCard
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -34,6 +37,21 @@ struct SettingsView: View {
             AddDeviceSheet()
         }
         .onDisappear { model.persistProfile() }
+    }
+
+    /// Matches Health / Strava action rows: ember soft label, theme-safe in light + dark.
+    private func cornerLinkButton(_ title: String, url: URL) -> some View {
+        Button {
+            Haptics.selection()
+            openURL(url)
+        } label: {
+            Text(title)
+                .font(Theme.label(14, .bold))
+                .foregroundStyle(Theme.emberSoft)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     var appearanceCard: some View {
@@ -130,7 +148,7 @@ struct SettingsView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .rallyGlass(.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .rallyRowFill(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     // Connected BLE sensors
                     ForEach(model.universalBle.connectedDeviceNames, id: \.self) { bleName in
@@ -153,7 +171,7 @@ struct SettingsView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .rallyGlass(.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .rallyRowFill(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
                     // Connected Cloud Wearables
@@ -177,7 +195,7 @@ struct SettingsView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .rallyGlass(.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .rallyRowFill(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                 }
             }
@@ -214,11 +232,7 @@ struct SettingsView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .rallyGlass(
-                                selected ? .tinted : .clear,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous),
-                                tint: Theme.emberDeep
-                            )
+                            .rallyRowFill(in: RoundedRectangle(cornerRadius: 10, style: .continuous), accent: selected ? Theme.ember : nil)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .stroke(selected ? Theme.ember.opacity(0.5) : Color.clear, lineWidth: 1)
@@ -341,7 +355,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(isSelected ? Theme.ember.opacity(0.55) : Color.clear, lineWidth: 1)
@@ -355,7 +369,7 @@ struct SettingsView: View {
                 TextField("Name", text: Bindable(model).name)
                     .font(Theme.body(16))
                     .padding(12)
-                    .rallyGlass(.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .rallyRowFill(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 GoalStepper(label: "\(model.age) yrs", onMinus: {
                     model.age = max(14, model.age - 1)
                 }, onPlus: {
@@ -501,28 +515,44 @@ struct SettingsView: View {
                     .font(Theme.body(12))
                     .foregroundStyle(Theme.textMuted)
 
-                Toggle(isOn: Binding(
-                    get: { !RallyAnalytics.isOptedOut },
-                    set: { RallyAnalytics.setOptOut(!$0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Product analytics")
-                            .font(Theme.font(size: 15, weight: .bold))
-                        Text("Helps us see what works. No precise route or Health records. Off anytime.")
-                            .font(Theme.body(12))
-                            .foregroundStyle(Theme.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .tint(Theme.ember)
-
-                Button("Show welcome again") {
+                #if DEBUG
+                Button {
                     Haptics.selection()
                     AccountController.shared.showWelcomeAgain(using: model)
+                } label: {
+                    Text("Show welcome again")
+                        .font(Theme.label(14, .bold))
+                        .foregroundStyle(Theme.emberSoft)
+                        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                .font(Theme.label(14, .bold))
-                .foregroundStyle(Theme.emberSoft)
-                .frame(minHeight: 38)
+                .buttonStyle(.plain)
+                #endif
+            }
+        }
+    }
+
+    var privacyCard: some View {
+        HairlineCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel(text: "Privacy")
+                cornerLinkButton("Privacy Policy", url: AppLinks.privacy)
+            }
+        }
+    }
+
+    var aboutLinksCard: some View {
+        HairlineCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel(text: "About")
+                cornerLinkButton("Website", url: AppLinks.website)
+                cornerLinkButton("Terms of Use", url: AppLinks.terms)
+                cornerLinkButton("Support", url: AppLinks.support)
+                Text("Privacy, terms, and support are also on the website.")
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
             }
         }
     }

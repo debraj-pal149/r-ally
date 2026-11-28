@@ -54,24 +54,19 @@ struct LiveWorkoutView: View {
                 MetricTiles()
                     .padding(.vertical, 18)
                     .padding(.horizontal, 8)
-                    .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .rallyRowFill(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .padding(.top, 32)
                     .padding(.horizontal, 20)
 
                 Spacer()
 
-                HStack(spacing: 26) {
-                    liveControl(model.livePaused ? "play.fill" : "pause.fill", model.livePaused ? "Resume" : "Pause") {
-                        Haptics.tap()
-                        model.togglePause()
-                    }
-                    EndHoldButton {
-                        Haptics.success()
-                        model.endWorkout()
-                    }
-                    liveControl(model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", model.muted ? "Muted" : "Sound") {
-                        Haptics.tap()
-                        model.setMuted(!model.muted)
+                Group {
+                    if #available(iOS 26.0, *) {
+                        GlassEffectContainer(spacing: 26) {
+                            liveControlsRow
+                        }
+                    } else {
+                        liveControlsRow
                     }
                 }
                 .safeAreaPadding(.bottom, 16)
@@ -98,6 +93,23 @@ struct LiveWorkoutView: View {
         case .wobbling: return "FADING"
         case .critical: return "PUSH"
         case .pausedUnknown: return "REST"
+        }
+    }
+
+    private var liveControlsRow: some View {
+        HStack(spacing: 26) {
+            liveControl(model.livePaused ? "play.fill" : "pause.fill", model.livePaused ? "Resume" : "Pause") {
+                Haptics.tap()
+                model.togglePause()
+            }
+            EndHoldButton {
+                Haptics.success()
+                model.endWorkout()
+            }
+            liveControl(model.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", model.muted ? "Muted" : "Sound") {
+                Haptics.tap()
+                model.setMuted(!model.muted)
+            }
         }
     }
 

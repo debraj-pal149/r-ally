@@ -151,8 +151,9 @@ final class LineCache {
                 }
             }
             do {
-                let pep = try await client.generate(system: sys, user: user)
-                self.lines = pep
+                let generated = try await client.generate(system: sys, user: user)
+                self.lines = generated.lines
+                await RunCostLedger.shared.anthropic(input: generated.usage.input_tokens, output: generated.usage.output_tokens, function: .liveCoach)
                 self.generatedAt = ctx.elapsed
                 self.generatedDistance = ctx.distanceM
                 self.persona = ctx.persona.id

@@ -43,19 +43,17 @@ struct SummaryView: View {
                     }
 
                     // 3. Coach's Field Report & Social Share Card
-                    if let report = model.latestReport {
-                        VStack(alignment: .leading, spacing: 12) {
-                            CoachReportShareCard(
-                                record: record,
-                                report: report,
-                                persona: model.persona
-                            )
-                            CoachShareControls(
-                                record: record,
-                                report: report,
-                                persona: model.persona
-                            )
-                        }
+                    VStack(alignment: .leading, spacing: 12) {
+                        CoachReportShareCard(
+                            record: record,
+                            report: effectiveShareReport,
+                            persona: record.sharePersona
+                        )
+                        CoachShareControls(
+                            record: record,
+                            report: effectiveShareReport,
+                            persona: record.sharePersona
+                        )
                     }
 
                     // 4. Split-by-Split 1K Lap Breakdown Table
@@ -81,7 +79,7 @@ struct SummaryView: View {
                         }
                         .padding(20)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .rallyRowFill(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .transition(.opacity)
                     }
 
@@ -158,6 +156,14 @@ struct SummaryView: View {
         SyncRecorder.workoutUpserted(id: record.id, updatedAt: record.updatedAt)
     }
 
+    /// Never leak the most recently generated report onto a different historical run.
+    private var effectiveShareReport: CoachFieldReport {
+        if model.lastRecord?.id == record.id, let latest = model.latestReport {
+            return latest
+        }
+        return record.shareReport
+    }
+
     private func personalBestsBanner(_ badges: [PersonalBestAchievement]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -181,7 +187,7 @@ struct SummaryView: View {
             }
         }
         .padding(14)
-        .rallyGlass(.tinted, in: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: Theme.accent)
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 14, style: .continuous), accent: Theme.accent)
     }
 
     func stat(_ v: String, _ l: String) -> some View {

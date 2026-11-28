@@ -5,6 +5,7 @@ import GoogleSignIn
 @main
 struct RAllyApp: App {
     @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         AuthService.shared.configureIfNeeded()
@@ -19,6 +20,11 @@ struct RAllyApp: App {
                 .onAppear {
                     AppearanceMode.applyToWindows(model.appearanceMode)
                     RallyAnalytics.start()
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("--mixpanel-cost-diagnostic") {
+                        RallyAnalytics.sendCostDiagnostic()
+                    }
+                    #endif
                     RallyAnalytics.sync(
                         persona: model.persona.id.rawValue,
                         runnerLevel: model.runnerLevel.rawValue,
@@ -28,6 +34,18 @@ struct RAllyApp: App {
                 }
                 .onChange(of: model.appearanceMode) { _, mode in
                     AppearanceMode.applyToWindows(mode)
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    switch phase {
+                    case .active:
+                        RallyAnalytics.appDidBecomeActive()
+                    case .background:
+                        RallyAnalytics.appDidEnterBackground()
+                    case .inactive:
+                        break
+                    @unknown default:
+                        break
+                    }
                 }
                 .onOpenURL { url in
                     GIDSignIn.sharedInstance.handle(url)
@@ -44,6 +62,8 @@ struct RootView: View {
     var body: some View {
         NavigationStack {
             switch model.route {
+            case .welcome:
+                WelcomeView()
             case .onboarding:
                 FirstRunFlow()
             case .home:

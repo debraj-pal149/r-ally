@@ -8,6 +8,7 @@ import CoreMotion
 #endif
 
 enum AppRoute: Equatable {
+    case welcome
     case onboarding
     case home
     case live
@@ -16,12 +17,73 @@ enum AppRoute: Equatable {
     case settings
 }
 
+enum RunSetupPreferences {
+    static let goalMetersKey = "run.setup.goalMeters"
+    static let selectedPromptKey = "run.setup.selectedPrompt"
+    static let customPromptsKey = "run.setup.customPrompts"
+    static let personaKey = "athlete.persona"
+
+    static func loadGoal(defaults: UserDefaults = .standard) -> WorkoutGoal {
+        let meters = defaults.double(forKey: goalMetersKey)
+        return .distance(meters: meters >= 500 ? meters : 5_000)
+    }
+
+    static func saveGoal(_ goal: WorkoutGoal, defaults: UserDefaults = .standard) {
+        guard case .distance(let meters) = goal, meters >= 500 else { return }
+        defaults.set(meters, forKey: goalMetersKey)
+    }
+
+    static func loadSelectedPrompt(defaults: UserDefaults = .standard) -> String? {
+        guard let value = defaults.string(forKey: selectedPromptKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return nil }
+        return value
+    }
+
+    static func saveSelectedPrompt(_ prompt: String?, defaults: UserDefaults = .standard) {
+        guard let value = prompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else {
+            defaults.removeObject(forKey: selectedPromptKey)
+            return
+        }
+        defaults.set(value, forKey: selectedPromptKey)
+    }
+
+    static func loadCustomPrompts(defaults: UserDefaults = .standard) -> [String] {
+        (defaults.stringArray(forKey: customPromptsKey) ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .uniqued()
+    }
+
+    static func saveCustomPrompts(_ prompts: [String], defaults: UserDefaults = .standard) {
+        defaults.set(prompts.uniqued(), forKey: customPromptsKey)
+    }
+
+    static func loadPersona(defaults: UserDefaults = .standard) -> Persona {
+        guard let raw = defaults.string(forKey: personaKey),
+              let id = Persona.ID(rawValue: raw) else { return Persona.named(.sarge) }
+        return Persona.named(id)
+    }
+
+    static func savePersona(_ persona: Persona, defaults: UserDefaults = .standard) {
+        defaults.set(persona.id.rawValue, forKey: personaKey)
+    }
+}
+
+private extension Array where Element == String {
+    func uniqued() -> [String] {
+        var seen = Set<String>()
+        return filter { seen.insert($0).inserted }
+    }
+}
+
 @Observable
 @MainActor
 final class AppModel {
     var name: String = UserDefaults.standard.string(forKey: "athlete.name") ?? ""
     var age: Int = UserDefaults.standard.object(forKey: "athlete.age") as? Int ?? 32
-    /// Body mass in kilograms. Required to estimate run calories. Nil until the athlete confirms it.
+    /// Body mass in kilograms for calorie estimates. Nil → `EngineConstants.defaultBodyWeightKg` (70). Device kcal still wins.
     var bodyWeightKg: Double? = UserDefaults.standard.object(forKey: "athlete.weightKg") as? Double {
         didSet {
             if let bodyWeightKg {
@@ -34,27 +96,26 @@ final class AppModel {
     }
     var hrMaxOverride: Double? = UserDefaults.standard.object(forKey: "athlete.hrMax") as? Double
     var thresholdPace: Double = UserDefaults.standard.object(forKey: "athlete.pace") as? Double ?? 330
-    var persona: Persona = {
-        if let raw = UserDefaults.standard.string(forKey: "athlete.persona"),
-           let id = Persona.ID(rawValue: raw) {
-            return Persona.named(id)
-        }
-        return Persona.named(.sarge)
-    }() {
+    var persona: Persona = RunSetupPreferences.loadPersona() {
         didSet {
             if let savedLevel = UserDefaults.standard.string(forKey: "athlete.runnerLevel"),
            let level = RunnerLevel(rawValue: savedLevel) {
             runnerLevel = level
         }
             speech.voiceId = persona.voiceId
-            UserDefaults.standard.set(persona.id.rawValue, forKey: "athlete.persona")
+            RunSetupPreferences.savePersona(persona)
             UserDefaults.standard.set(persona.voiceId, forKey: "coach.voiceId")
         }
     }
     var activity: ActivityKind = .running
-    var goal: WorkoutGoal = ActivityKind.running.defaultGoal
-    var selectedPrompt: String?
+    var goal: WorkoutGoal = RunSetupPreferences.loadGoal() {
+        didSet { RunSetupPreferences.saveGoal(goal) }
+    }
+    var selectedPrompt: String? = RunSetupPreferences.loadSelectedPrompt() {
+        didSet { RunSetupPreferences.saveSelectedPrompt(selectedPrompt) }
+    }
     var customPrompt: String = ""
+    var customPrompts: [String] = RunSetupPreferences.loadCustomPrompts()
     var sourceKind: DataSourceKind = {
         // Physical iPhone from Xcode is almost always DEBUG. Never default that to Simulator.
         #if targetEnvironment(simulator)
@@ -72,6 +133,8 @@ final class AppModel {
     var didOnboard: Bool = UserDefaults.standard.bool(forKey: "didOnboard")
     var route: AppRoute
     var selectedTab: MainTab = .run
+    /// One-shot scroll target for Home (used by post-setup RunCoach tips).
+    var pendingHomeScroll: String?
     var muted = false
     var spokenLine: String?
     var connectedToSim = false
@@ -176,7 +239,9 @@ final class AppModel {
         let key = AnthropicClient.keyFromBundle()
         cache = LineCache(client: AnthropicClient(apiKey: key))
         llmOffline = key.trimmingCharacters(in: .whitespaces).isEmpty
-        route = UserDefaults.standard.bool(forKey: "didOnboard") ? .home : .onboarding
+        route = Self.initialRoute(
+            didOnboard: UserDefaults.standard.bool(forKey: "didOnboard")
+        )
         speech.voiceId = persona.voiceId
         voiceId = persona.voiceId
         if let savedLevel = UserDefaults.standard.string(forKey: "athlete.runnerLevel"),
@@ -190,6 +255,18 @@ final class AppModel {
                 self?.bleDevices = list.map { (id: $0.0, name: $0.1) }
             }
         }
+    }
+
+    /// Welcome → setup → home. Returning users with `didOnboard` skip both.
+    static func initialRoute(didOnboard: Bool) -> AppRoute {
+        if didOnboard { return .home }
+        if UserDefaults.standard.bool(forKey: AccountKeys.welcomeSeen) { return .onboarding }
+        return .welcome
+    }
+
+    func markWelcomeSeen() {
+        UserDefaults.standard.set(true, forKey: AccountKeys.welcomeSeen)
+        route = .onboarding
     }
 
     func persistProfile(touchSync: Bool = true) {
@@ -216,7 +293,7 @@ final class AppModel {
         didOnboard = true
         UserDefaults.standard.set(true, forKey: "didOnboard")
         UserDefaults.standard.set(true, forKey: AccountKeys.welcomeSeen)
-        UserDefaults.standard.set(true, forKey: AccountKeys.dayCoachPending)
+        RunCoach.markPending()
         #if !targetEnvironment(simulator)
         sourceKind = .device
         #endif
@@ -243,7 +320,26 @@ final class AppModel {
         let previous = persona.id.rawValue
         guard persona.id != next.id else { return }
         persona = next
+        // Protect the local choice from an older cloud profile snapshot on relaunch.
+        SyncRecorder.profileChanged()
         RallyAnalytics.personaChanged(persona: next.id.rawValue, previous: previous, source: source)
+    }
+
+    func saveCustomPrompt(_ raw: String) {
+        let prompt = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        if !customPrompts.contains(prompt) {
+            customPrompts.append(prompt)
+            RunSetupPreferences.saveCustomPrompts(customPrompts)
+        }
+        selectedPrompt = prompt
+        customPrompt = ""
+    }
+
+    func deleteCustomPrompt(_ prompt: String) {
+        customPrompts.removeAll { $0 == prompt }
+        RunSetupPreferences.saveCustomPrompts(customPrompts)
+        if selectedPrompt == prompt { selectedPrompt = nil }
     }
 
     /// Kick location/motion prompts before the first outdoor run.
@@ -266,6 +362,7 @@ final class AppModel {
 
     func startWorkout() {
         guard startBlockedReason == nil else { return }
+        Task { await RunCostLedger.shared.begin() }
         // Physical phone product is Run. Never leave a leftover sim activity.
         #if !targetEnvironment(simulator)
         if sourceKind == .device { activity = .running }
@@ -475,6 +572,13 @@ final class AppModel {
                 client: AnthropicClient(apiKey: AnthropicClient.keyFromBundle())
             )
             let report = generated.report
+            if let usage = generated.usage {
+                await RunCostLedger.shared.anthropic(
+                    input: usage.input_tokens,
+                    output: usage.output_tokens,
+                    function: .postRunReport
+                )
+            }
             self.latestReport = report
             // Keep Activity detail / SwiftData copy in sync with the report.
             rec.reportHeadline = report.headline
@@ -482,6 +586,12 @@ final class AppModel {
             rec.reportQuote = report.coachQuote
             rec.reportGrade = report.athleteGrade
             RallyAnalytics.coachReportReady(grade: report.athleteGrade, source: generated.source)
+            let costSummary = await RunCostLedger.shared.finalize(
+                runID: rec.id,
+                distanceM: rec.distanceM,
+                duration: rec.durationSec
+            )
+            RallyAnalytics.runCostSummary(costSummary)
         }
         route = .summary(rec)
     }
@@ -653,7 +763,9 @@ final class AppModel {
         }
 
         let ctx = lineContext(snapshot: result.snapshot, t: t, milestone: milestone, historyCue: historyCue)
-        cache.maybePrefetch(ctx: ctx, risk: result.risk)
+        if !speech.mustStaySilent {
+            cache.maybePrefetch(ctx: ctx, risk: result.risk)
+        }
         llmOffline = cache.llmOffline
 
         if let sim = simSource {
@@ -720,6 +832,7 @@ final class AppModel {
             guard let self else { return }
             self.engine.policy.noteSpeechEnded(t: self.liveT)
             self.simSource?.sendSpeechDone(t: self.liveT)
+            guard !self.speech.mustStaySilent else { return }
             let nextKind: TriggerKind = self.liveLocomotion == .stopped ? .stillStopped : .keepGoing
             let peek = FallbackLines.line(kind: nextKind, ctx: ctx)
             self.speech.prefetch(peek)

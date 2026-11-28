@@ -118,6 +118,32 @@ final class WorkoutSessionRecord {
         guard let data = personalBestsData else { return [] }
         return (try? JSONDecoder().decode([PersonalBestAchievement].self, from: data)) ?? []
     }
+
+    var sharePersona: Persona {
+        Persona.all.first(where: { $0.id.rawValue == personaRaw }) ?? Persona.named(.sarge)
+    }
+
+    var shareReport: CoachFieldReport {
+        if let headline = reportHeadline,
+           let debrief = reportDebrief,
+           let quote = reportQuote,
+           let grade = reportGrade {
+            return CoachFieldReport(
+                headline: headline,
+                debrief: debrief,
+                turningPointText: debrief,
+                athleteGrade: grade,
+                coachQuote: quote
+            )
+        }
+        return CoachFieldReport(
+            headline: "THE WORK GOT DONE.",
+            debrief: "You covered \(Formatters.km(distanceM)) in \(Formatters.clock(durationSec)). The record is in the book. Carry it into the next round.",
+            turningPointText: "You kept moving and finished the session.",
+            athleteGrade: "FINISHED",
+            coachQuote: "The street keeps receipts. So do we."
+        )
+    }
 }
 
 @Model

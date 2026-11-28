@@ -5,6 +5,8 @@ struct PersonaPicker: View {
     var preview: Bool = false
     var source: String = "home"
     var style: Style = .carousel
+    /// When false, hide the section label (setup already has a poster headline).
+    var showsHeader: Bool = true
 
     enum Style {
         case carousel
@@ -22,11 +24,13 @@ struct PersonaPicker: View {
 
     private var carouselBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                SectionLabel(text: "In your ear")
-                Spacer()
-                if preview {
-                    hearItButton
+            if showsHeader {
+                HStack {
+                    SectionLabel(text: "In your ear")
+                    Spacer()
+                    if preview {
+                        hearItButton
+                    }
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -167,9 +171,9 @@ struct PersonaPicker: View {
                     )
             }
             .padding(12)
-            .rallyGlass(
-                .regular,
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .rallyRowFill(
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+                accent: on ? Theme.ember : nil
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)

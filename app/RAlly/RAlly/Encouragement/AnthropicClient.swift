@@ -10,6 +10,9 @@ struct PepLines: Codable, Sendable {
     var grind_support: [String]
 }
 
+struct AnthropicUsage: Codable, Sendable { var input_tokens: Int; var output_tokens: Int }
+struct GeneratedPepLines: Sendable { var lines: PepLines; var usage: AnthropicUsage }
+
 struct AnthropicClient: Sendable {
     var apiKey: String
     var session: URLSession = .shared
@@ -20,7 +23,7 @@ struct AnthropicClient: Sendable {
 
     var isConfigured: Bool { !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func generate(system: String, user: String) async throws -> PepLines {
+    func generate(system: String, user: String) async throws -> GeneratedPepLines {
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         req.httpMethod = "POST"
         req.timeoutInterval = 5
@@ -28,7 +31,7 @@ struct AnthropicClient: Sendable {
         req.addValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.addValue("application/json", forHTTPHeaderField: "content-type")
         let body: [String: Any] = [
-            "model": "claude-haiku-4-5",
+            "model": "claude-haiku-5-5",
             "max_tokens": 300,
             "temperature": 1.0,
             "system": system,
@@ -38,7 +41,7 @@ struct AnthropicClient: Sendable {
         let (data, _) = try await session.data(for: req)
         let decoded = try JSONDecoder().decode(MessagesResponse.self, from: data)
         let text = decoded.content.first?.text ?? ""
-        return try Self.parseLines(text)
+        return GeneratedPepLines(lines: try Self.parseLines(text), usage: decoded.usage)
     }
 
     static func parseLines(_ text: String) throws -> PepLines {
@@ -67,6 +70,7 @@ struct AnthropicClient: Sendable {
 
     private struct MessagesResponse: Codable {
         var content: [Block]
+        var usage: AnthropicUsage
         struct Block: Codable { var text: String? }
     }
 }

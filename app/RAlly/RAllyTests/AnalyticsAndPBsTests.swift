@@ -3,6 +3,191 @@ import XCTest
 
 final class AnalyticsAndPBsTests: XCTestCase {
 
+    func testHomeTaglineCatalogContainsOnlyTheApprovedCopy() {
+        let taglines = HomeTaglineConfig.taglines
+
+        XCTAssertEqual(taglines.count, 33)
+        XCTAssertEqual(Set(taglines.map(\.id)).count, 33)
+        XCTAssertEqual(taglines.filter { $0.attribution != nil }.count, 12)
+        XCTAssertTrue(taglines.allSatisfy { (1...4).contains($0.lines.count) })
+        XCTAssertTrue(taglines.flatMap(\.lines).allSatisfy { !$0.isEmpty })
+        XCTAssertEqual(HomeTaglineConfig.minimumDurationSeconds, 2 * 86_400)
+        XCTAssertEqual(HomeTaglineConfig.maximumDurationSeconds, 4 * 86_400)
+        XCTAssertEqual(HomeTaglineConfig.rotationCheckIntervalSeconds, 3_600)
+
+        let allCopy = taglines.flatMap(\.lines).joined(separator: " ")
+        XCTAssertFalse(allCopy.contains("MOOD OPTIONAL"))
+        XCTAssertFalse(allCopy.contains("ZERO HYPE"))
+        XCTAssertFalse(allCopy.contains("LOW BATTERY"))
+        XCTAssertTrue(allCopy.contains("ONE MORE MILE."))
+        XCTAssertTrue(allCopy.contains("NO HUMAN"))
+    }
+
+    func testHomeTaglineRotationPersistsUntilExpiryThenAvoidsImmediateRepeat() throws {
+        let suiteName = "HomeTaglineRotationTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let first = HomeTaglineRotation.current(
+            now: start,
+            defaults: defaults,
+            chooseIndex: { _ in 0 },
+            chooseDurationSeconds: { _ in 2 * 86_400 }
+        )
+        let beforeExpiry = HomeTaglineRotation.current(
+            now: start.addingTimeInterval((2 * 86_400) - 1),
+            defaults: defaults,
+            chooseIndex: { _ in XCTFail("Must not reroll before expiry"); return 0 },
+            chooseDurationSeconds: { _ in XCTFail("Must not reroll before expiry"); return 2 * 86_400 }
+        )
+        XCTAssertEqual(beforeExpiry, first)
+
+        let afterExpiry = HomeTaglineRotation.current(
+            now: start.addingTimeInterval(2 * 86_400),
+            defaults: defaults,
+            chooseIndex: { _ in 0 },
+            chooseDurationSeconds: { _ in 4 * 86_400 }
+        )
+        XCTAssertNotEqual(afterExpiry.id, first.id)
+        XCTAssertEqual(defaults.string(forKey: HomeTaglineRotation.selectedIDKey), afterExpiry.id)
+
+        let savedExpiry = try XCTUnwrap(defaults.object(forKey: HomeTaglineRotation.expiresAtKey) as? Date)
+        XCTAssertEqual(savedExpiry.timeIntervalSince(start), 6 * 86_400, accuracy: 1)
+    }
+
+    func testHomeTaglineRotationUsesRandomSelectionRatherThanCatalogOrder() throws {
+        let firstSuite = "HomeTaglineRandomA.\(UUID().uuidString)"
+        let secondSuite = "HomeTaglineRandomB.\(UUID().uuidString)"
+        let firstDefaults = try XCTUnwrap(UserDefaults(suiteName: firstSuite))
+        let secondDefaults = try XCTUnwrap(UserDefaults(suiteName: secondSuite))
+        defer {
+            firstDefaults.removePersistentDomain(forName: firstSuite)
+            secondDefaults.removePersistentDomain(forName: secondSuite)
+        }
+
+        let firstUserSelection = HomeTaglineRotation.current(
+            defaults: firstDefaults,
+            chooseIndex: { _ in 2 },
+            chooseDurationSeconds: { _ in 2 * 86_400 }
+        )
+        let secondUserSelection = HomeTaglineRotation.current(
+            defaults: secondDefaults,
+            chooseIndex: { count in count - 3 },
+            chooseDurationSeconds: { _ in 2 * 86_400 }
+        )
+
+        XCTAssertNotEqual(firstUserSelection.id, secondUserSelection.id)
+    }
+
+    func testRunSetupPreferencesPersistDistancePromptAndCustomCalls() throws {
+        let suiteName = "RunSetupPreferencesTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        RunSetupPreferences.saveGoal(.distance(meters: 6_000), defaults: defaults)
+        XCTAssertEqual(RunSetupPreferences.loadGoal(defaults: defaults), .distance(meters: 6_000))
+
+        RunSetupPreferences.saveSelectedPrompt("Hold the line", defaults: defaults)
+        XCTAssertEqual(RunSetupPreferences.loadSelectedPrompt(defaults: defaults), "Hold the line")
+        RunSetupPreferences.saveSelectedPrompt(nil, defaults: defaults)
+        XCTAssertNil(RunSetupPreferences.loadSelectedPrompt(defaults: defaults))
+
+        RunSetupPreferences.saveCustomPrompts(
+            ["Remember why you started", "Remember why you started", "Finish strong"],
+            defaults: defaults
+        )
+        XCTAssertEqual(
+            RunSetupPreferences.loadCustomPrompts(defaults: defaults),
+            ["Remember why you started", "Finish strong"]
+        )
+
+        let coach = Persona.named(.southpaw)
+        RunSetupPreferences.savePersona(coach, defaults: defaults)
+        XCTAssertEqual(RunSetupPreferences.loadPersona(defaults: defaults).id, coach.id)
+    }
+
+    func testRunSetupPreferencesRejectInvalidSavedDistance() throws {
+        let suiteName = "RunSetupPreferencesInvalidTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(100, forKey: RunSetupPreferences.goalMetersKey)
+        XCTAssertEqual(RunSetupPreferences.loadGoal(defaults: defaults), .distance(meters: 5_000))
+    }
+
+    func testDistanceStepperDecreasesAndStopsAtMinimum() {
+        XCTAssertEqual(
+            RunDistanceStepper.nextMeters(current: 6_000, deltaUnits: -0.5, unit: .kilometre),
+            5_500,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            RunDistanceStepper.nextMeters(current: 800, deltaUnits: -0.5, unit: .kilometre),
+            500,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            RunDistanceStepper.nextMeters(current: 3_218.688, deltaUnits: -0.5, unit: .mile),
+            2_414.016,
+            accuracy: 0.001
+        )
+    }
+
+    func testPastWorkoutAlwaysHasShareContentAndItsOriginalCoach() {
+        let record = WorkoutSessionRecord(
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            endedAt: Date(timeIntervalSince1970: 2_500),
+            activityRaw: ActivityKind.running.rawValue,
+            durationSec: 1_500,
+            distanceM: 6_000,
+            avgHR: 150,
+            rallyCount: 3,
+            outputSpark: [],
+            personaRaw: Persona.ID.southpaw.rawValue,
+            finishedAfterCritical: true
+        )
+
+        XCTAssertFalse(record.shareReport.headline.isEmpty)
+        XCTAssertTrue(record.shareReport.debrief.contains(Formatters.km(6_000)))
+        XCTAssertEqual(record.sharePersona.id, .southpaw)
+        let message = ShareStoryCopy.message(
+            record: record,
+            report: record.shareReport,
+            persona: record.sharePersona
+        )
+        XCTAssertTrue(message.contains(Formatters.km(6_000)))
+        XCTAssertTrue(message.contains(Formatters.clock(1_500)))
+        XCTAssertTrue(message.contains("#RallyRun"))
+        XCTAssertEqual(ShareStoryRenderer.pixelSize, CGSize(width: 2_160, height: 3_840))
+    }
+
+    @MainActor
+    func testShareStoryRendererProducesActual4KBitmap() async throws {
+        let record = WorkoutSessionRecord(
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            endedAt: Date(timeIntervalSince1970: 2_500),
+            activityRaw: ActivityKind.running.rawValue,
+            durationSec: 1_500,
+            distanceM: 6_000,
+            avgHR: 150,
+            rallyCount: 3,
+            outputSpark: [],
+            personaRaw: Persona.ID.southpaw.rawValue,
+            finishedAfterCritical: true
+        )
+
+        let renderedImage = await ShareStoryRenderer.renderImage(
+            record: record,
+            report: record.shareReport,
+            persona: record.sharePersona
+        )
+        let image = try XCTUnwrap(renderedImage)
+        let bitmap = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(bitmap.width, 2_160)
+        XCTAssertEqual(bitmap.height, 3_840)
+    }
+
     func testActiveWorkoutClockRemovesPausedWallTime() {
         let start = Date(timeIntervalSince1970: 1_000)
         var clock = ActiveWorkoutClock()
@@ -44,10 +229,10 @@ final class AnalyticsAndPBsTests: XCTestCase {
             year: 2026, month: 10, day: 20, hour: 5, minute: 59
         )))
 
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: morning, calendar: calendar), .receiptDay)
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: afternoon, calendar: calendar), .receiptDay)
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: evening, calendar: calendar), .bloodlineNight)
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: beforeDawn, calendar: calendar), .bloodlineNight)
+        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: morning, calendar: calendar), .day)
+        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: afternoon, calendar: calendar), .day)
+        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: evening, calendar: calendar), .night)
+        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: beforeDawn, calendar: calendar), .night)
     }
 
     // MARK: - GAP (Grade-Adjusted Pace) Tests

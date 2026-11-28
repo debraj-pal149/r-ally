@@ -72,6 +72,6 @@ struct HRZoneChartView: View {
             }
         }
         .padding(16)
-        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

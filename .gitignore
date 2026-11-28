@@ -68,3 +68,4 @@ eval-reports/
 *~
 .env.strava.server.local
 .firebase/
+website/analytics-config.js

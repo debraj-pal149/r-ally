@@ -4,15 +4,23 @@ import SwiftData
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Query(sort: \WorkoutSessionRecord.startedAt, order: .reverse) private var sessions: [WorkoutSessionRecord]
+    @AppStorage(AccountKeys.dayCoachPending) private var dayCoachPending = false
+    @AppStorage(RunCoach.stepKey) private var dayCoachStep = 0
     @State private var scrollTarget: String?
+    @State private var homeTagline = HomeTaglineRotation.current()
+    private let taglineRefreshTimer = Timer.publish(
+        every: TimeInterval(HomeTaglineConfig.rotationCheckIntervalSeconds),
+        on: .main,
+        in: .common
+    ).autoconnect()
 
     private var liveSessions: [WorkoutSessionRecord] {
         sessions.filter { $0.deletedAt == nil }
     }
 
-    /// Extra air above the tab inset (bar itself is in safeAreaInset now).
-    private let chromeReserve: CGFloat = 24
-    /// Intentional glimpse of the next section — kept *above* the floating tab.
+    /// Extra air above the system tab bar safe area.
+    private let chromeReserve: CGFloat = 16
+    /// Intentional glimpse of the next section above the floating glass tab bar.
     private let foldPeek: CGFloat = 28
 
     var body: some View {
@@ -68,6 +76,19 @@ struct HomeView: View {
         .onAppear {
             model.distanceUnit = DistanceUnit.detect()
             model.refreshHistory(from: Array(liveSessions))
+            if let target = model.pendingHomeScroll {
+                scrollTarget = target
+                model.pendingHomeScroll = nil
+            }
+        }
+        .onChange(of: model.pendingHomeScroll) { _, target in
+            guard let target else { return }
+            scrollTarget = target
+            model.pendingHomeScroll = nil
+        }
+        .onReceive(taglineRefreshTimer) { now in refreshTagline(now: now) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            refreshTagline()
         }
     }
 
@@ -110,27 +131,68 @@ struct HomeView: View {
     }
 
     private var brandMark: some View {
-        Text("R · A L L Y")
-            .font(Theme.label(14, .bold))
-            .tracking(4.5)
-            .foregroundStyle(Theme.textPrimary.opacity(0.78))
+        RallyBrandMark(height: 23)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("R Ally")
     }
 
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("THE STREET")
-            Text("DOESN'T CARE.")
-            Text("WE DO.")
-                .foregroundStyle(Theme.ember)
+        ViewThatFits(in: .vertical) {
+            taglineHero(fontSize: preferredHeroSize)
+            taglineHero(fontSize: compactHeroSize)
         }
-        .font(Theme.display(44))
-        .tracking(0.6)
-        .lineSpacing(-6)
-        .shadow(color: Theme.blueHour.opacity(0.45), radius: 22, y: 0)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("The street doesn't care. We do.")
+        .accessibilityLabel(
+            ([homeTagline.lines.joined(separator: " ")] + [homeTagline.attribution].compactMap { $0 })
+                .joined(separator: ", ")
+        )
+    }
+
+    private func taglineHero(fontSize: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(homeTagline.lines.enumerated()), id: \.offset) { index, line in
+                Text(line)
+                    .foregroundStyle(index == homeTagline.lines.count - 1 ? Theme.ember : Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.68)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let attribution = homeTagline.attribution {
+                Text("— \(attribution)")
+                    .font(Theme.label(fontSize <= 34 ? 10 : 11, .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.top, 10)
+            }
+        }
+        .font(Theme.display(fontSize))
+        .tracking(0.45)
+        .lineSpacing(fontSize <= 34 ? -4 : -6)
+        .shadow(color: Theme.blueHour.opacity(0.45), radius: 22, y: 0)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var preferredHeroSize: CGFloat {
+        switch homeTagline.lines.count {
+        case 1...2: 44
+        case 3: 40
+        default: 34
+        }
+    }
+
+    private var compactHeroSize: CGFloat {
+        switch homeTagline.lines.count {
+        case 1...2: 38
+        case 3: 34
+        default: 29
+        }
+    }
+
+    private func refreshTagline(now: Date = Date()) {
+        let next = HomeTaglineRotation.current(now: now)
+        guard next != homeTagline else { return }
+        withAnimation(.easeInOut(duration: 0.35)) { homeTagline = next }
     }
 
     private var metaLine: some View {
@@ -162,7 +224,11 @@ struct HomeView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                VerticalGoalStepper(onMinus: bumpDistance(-0.5), onPlus: bumpDistance(0.5))
+                VerticalGoalStepper(
+                    canDecrease: currentGoalMeters > RunDistanceStepper.minimumMeters(for: model.distanceUnit),
+                    onMinus: { adjustDistance(by: -0.5) },
+                    onPlus: { adjustDistance(by: 0.5) }
+                )
             }
 
             Button {
@@ -196,10 +262,13 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("In your ear, \(model.persona.name). Change coach.")
             .accessibilityHint("Scrolls to coach list")
+            .opacity(dayCoachPending && dayCoachStep == 1 ? 0 : 1)
+            .allowsHitTesting(!(dayCoachPending && dayCoachStep == 1))
+            .runCoachAnchor(.coach)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
-        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var startCTA: some View {
@@ -209,16 +278,19 @@ struct HomeView: View {
         }
         .buttonStyle(RallyButtonStyle())
         .accessibilityHint("Starts the run with phone sensors")
+        .opacity(dayCoachPending && dayCoachStep == 0 ? 0 : 1)
+        .allowsHitTesting(!(dayCoachPending && dayCoachStep == 0))
+        .runCoachAnchor(.start)
     }
 
     // MARK: - Distance
 
-    private func bumpDistance(_ delta: Double) -> () -> Void {
-        {
-            let unitMeters: Double = model.distanceUnit == .mile ? 1609.344 : 1000
-            let next = max(0.5 * unitMeters, currentGoalMeters + delta * unitMeters)
-            model.goal = .distance(meters: next)
-        }
+    private func adjustDistance(by deltaUnits: Double) {
+        model.goal = .distance(meters: RunDistanceStepper.nextMeters(
+            current: currentGoalMeters,
+            deltaUnits: deltaUnits,
+            unit: model.distanceUnit
+        ))
     }
 
     private var currentGoalMeters: Double {
@@ -297,10 +369,24 @@ struct HomeView: View {
                     .foregroundStyle(Theme.textMuted)
             }
             .padding(18)
-            .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .rallyRowFill(in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.textPrimary)
         .accessibilityLabel("Last fight, \(last.activity.title), \(last.rallyCount) rallies")
+    }
+}
+
+enum RunDistanceStepper {
+    static func unitMeters(for unit: DistanceUnit) -> Double {
+        unit == .mile ? 1_609.344 : 1_000
+    }
+
+    static func minimumMeters(for unit: DistanceUnit) -> Double {
+        0.5 * unitMeters(for: unit)
+    }
+
+    static func nextMeters(current: Double, deltaUnits: Double, unit: DistanceUnit) -> Double {
+        max(minimumMeters(for: unit), current + deltaUnits * unitMeters(for: unit))
     }
 }

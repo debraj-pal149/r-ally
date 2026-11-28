@@ -59,7 +59,8 @@ A missed shout costs nothing. A shout on a hill, a traffic light, or a programme
 
 ### Non-goals for v1
 
-- No accounts, no backend, no social, no Android.
+- No mandatory account: the core workout experience remains local-first. Google/Apple sign-in and cloud backup are optional.
+- No social feed, competition layer, or Android app.
 - No on-device ML. Classical signal processing, tuned on simulator ground truth.
 - No gym/HIIT/boxing/swim detection in the shipped app.
 - No claiming GPS-only cycling is accurate.
@@ -79,6 +80,7 @@ SwiftUI, iOS 17+, Xcode 26.5 / iOS 26 SDK.
 - Quit-Risk Engine at 1 Hz. Anthropic `claude-haiku-4-5` for pep lines. `AVSpeechSynthesizer` through a short room (EQ + compressor + reverb), preferring Siri / Premium voices.
 - Reports risk and triggers back to the simulator for the dashboard overlay.
 - Saves workouts to HealthKit; optional Strava upload after the fact.
+- Stores workout history locally with SwiftData. Optional Google/Apple sign-in enables Firestore profile, workout, and personal-best sync.
 
 ### Artifact B — the activity simulator
 
@@ -90,6 +92,14 @@ TypeScript Node + React dashboard in `simulator/`.
 - Dashboard groups scenarios: **Shipped** (run / ride / row) vs **Lab only** (do not attach the app).
 - Rescuable-athlete mode: a well-timed shout recovers effort.
 - CSV export for Swift tests; eval scorer for lead time / recall / false positives.
+
+### Artifact C — cloud services
+
+Firebase provides optional authentication and owner-scoped Firestore sync. A Cloud Function performs Strava OAuth token exchange/refresh so the Strava client secret never ships in the app. The workout engine and local history do not require an account or backend connection.
+
+### Artifact D — website
+
+`website/` is the static marketing, privacy, and terms site, deployed with Firebase Hosting. App Store listing and privacy-source documents live in `docs/`.
 
 ---
 
@@ -330,7 +340,7 @@ Ping 15 s. Reconnect 1→2→4→8 s. Workout clock pauses while disconnected.
 
 ## 10. App UX
 
-Single `NavigationStack`. Dark. Compressed athletic type (not serif, not rounded "AI" fonts). 44 pt minimum targets. Haptics on selection.
+Four system tabs — **Run, Activity, Profile, Corner** — with local navigation inside each tab. The app follows the system appearance by default and also supports explicit light/dark selection. Compressed athletic type (not serif, not rounded "AI" fonts), 44 pt minimum targets, and haptics on selection.
 
 ### Home
 
@@ -347,28 +357,29 @@ Single `NavigationStack`. Dark. Compressed athletic type (not serif, not rounded
 
 Black. Elapsed time in the pulse ring (HR or cadence). State label HOLDING / FADING / RALLY. Three metric tiles. Pause / hold-to-end / mute. Spoken line overlays in compressed display type. Screen stays awake.
 
-### Summary / History / Settings
+### Activity / Summary / Profile / Corner
 
-Summary: distance, time, HR, rally timeline, Health / Strava, pinned Done. History: session list. Settings: Simulator vs iPhone, BLE pair, ranked voice list + Hear this coach, athlete, Health, optional Strava, shout cap. Consistent chevron back.
+Activity: local workout history and session detail. Summary: distance, time, HR, splits, rally timeline, Health / Strava, pinned Done. Profile: athlete details and optional Google/Apple account. Corner: Simulator vs iPhone, BLE pairing, ranked voice list + Hear this coach, Health, optional Strava, appearance, units, sync, and shout cap.
 
 ### Onboarding
 
-Name → age → persona (earbuds copy) → permissions primer → Home.
+First open shows a skippable welcome screen. Setup collects the athlete profile and coach preference, explains permissions, and is followed by a contextual in-app coach that spotlights the main Run, Activity, and Profile surfaces. Progress is persisted so the walkthrough does not restart unnecessarily.
 
 ---
 
 ## 11. Design system
 
-`Theme.swift` is the only palette.
+`Theme.swift` is the only palette. Colors are adaptive unless noted.
 
-| Token | Hex | Use |
+| Token | Light / Dark | Use |
 |---|---|---|
-| `bg` | `#07080A` | background |
-| `surface` / `surfaceRaised` | `#12151A` / `#1A1F26` | cards |
-| `ember` / `emberSoft` / `emberDeep` | `#FF5A1F` / `#FF8A50` / `#C43A12` | brand, CTA, CRITICAL |
-| `pulse` | `#3EE08A` | CRUISING |
-| `warn` | `#F5B942` | WOBBLING |
-| `textPrimary` / `textSecondary` / `textMuted` | `#F4F1EC` / `#8B938C` / `#5C6370` | type |
+| `bg` | `#F6F2F0` / `#0A0708` | background |
+| `surface` | white / `#1A1214` | cards and sheets |
+| `ember` | `#C8102E` | blood-crimson brand, CTA, CRITICAL |
+| `emberSoft` | `#C8102E` / `#E23A4C` | selected icons and labels |
+| `emberDeep` | `#8B1A1A` | gradients and strokes |
+| `pulse` | `#1FA866` / `#3EE08A` | CRUISING |
+| `warn` | `#C49214` / `#F5D76A` | WOBBLING |
 
 Type: SF Compressed Heavy uppercase for posters and the primary button; condensed labels; plain SF body; condensed numeric for clocks. No New York italic. Dashboard: Barlow Condensed + system sans. Springs `response 0.38, damping 0.84`. Reduce Motion respected on the ring.
 
@@ -383,6 +394,11 @@ r-ally/
 ├── .env                             ← gitignored
 ├── .gitignore
 ├── scripts/gen-secrets.sh
+├── firebase.json                    ← Hosting, Firestore, and Functions configuration
+├── firestore.rules                 ← owner-scoped cloud data rules
+├── functions/                      ← Strava OAuth Cloud Function
+├── website/                        ← static marketing, privacy, and terms site
+├── docs/                           ← App Store copy, privacy answers, brand, UI studies
 ├── fixtures/                        ← shipped CSVs only (run / ride / row)
 ├── eval-reports/                    ← gitignored
 ├── future/v2/                       ← parked sports: design + old adapters + lab fixtures
@@ -399,6 +415,7 @@ r-ally/
 │       │     RunningAdapter.swift  CyclingAdapter.swift  RowingAdapter.swift
 │       │     SilentLabAdapter.swift
 │       ├── DataSources/DeviceSensorDataSource.swift   ← includes gradePercent
+│       ├── Sync/                    ← auth, outbox, codec, Firestore sync, export
 │       └── …
 └── simulator/
     ├── scenarios/*.json             ← all 12; lab files set "lab": true
@@ -411,9 +428,11 @@ r-ally/
 
 ## 13. Tech stack
 
-**App:** Swift 6 / SwiftUI, iOS 17. First-party only (HealthKit, CoreLocation, CoreMotion, CoreBluetooth, AVFoundation, SwiftData, Swift Testing). XcodeGen from `project.yml`. No SPM packages.
+**App:** Swift 6 / SwiftUI, iOS 17; HealthKit, CoreLocation, CoreMotion, CoreBluetooth, AVFoundation, SwiftData, and Swift Testing. XcodeGen from `project.yml`. Swift Package dependencies: Firebase Auth/Firestore/Core, Google Sign-In, and Mixpanel.
 
 **Simulator:** Node 20, TypeScript, pnpm, Fastify, ws, zod, vitest, React 18, Vite, uPlot.
+
+**Cloud/site:** Firebase Auth, Firestore, Cloud Functions (Node 20), Firebase Hosting, static HTML/CSS/JavaScript.
 
 ---
 
@@ -422,11 +441,17 @@ r-ally/
 ```
 # .env (gitignored)
 ANTHROPIC_API_KEY=
+FISH_AUDIO_API_KEY=
+ELEVENLABS_API_KEY=
 STRAVA_CLIENT_ID=
-STRAVA_CLIENT_SECRET=
+STRAVA_OAUTH_PROXY_URL=
+MIXPANEL_DEV_TOKEN=
+MIXPANEL_PROD_TOKEN=
 ```
 
-`scripts/gen-secrets.sh` → `app/RAlly/Config/Secrets.generated.xcconfig` (gitignored). Escape `//` in values as `/$()/`. Empty key → fallback lines + "LLM offline" banner. Do not ship a key in the binary for App Store; that needs a proxy.
+`scripts/gen-secrets.sh` → `app/RAlly/Config/Secrets.generated.xcconfig` (gitignored). It escapes `//` in values as `/$()/`. Empty LLM/TTS keys fall back to the available local voice path.
+
+`STRAVA_CLIENT_SECRET` is server-only and must be installed with `firebase functions:secrets:set`; never add it to the app `.env`, xcconfig, or `Info.plist`. Before App Store distribution, production AI/TTS credentials must likewise be moved behind a server-side proxy rather than embedded in the binary.
 
 ---
 
@@ -523,7 +548,7 @@ See [`future/v2/README.md`](future/v2/README.md). Short version:
 | Boxing | Round clock. Same idea. Throw away phone-pocket punch rate. |
 | Swimming | Cut. Phone isn't on the body; TTS cannot reach the athlete underwater. |
 | Watch companion | Real live HR without a strap. |
-| App Store | Key proxy, privacy manifest. |
+| App Store | Listing/privacy drafts and privacy manifest exist; production AI/TTS key proxy and final submission QA remain. |
 
 ---
 

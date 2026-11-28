@@ -8,7 +8,7 @@ enum AccountKeys {
     static let welcomeSeen = "rally.welcomeSeen"
     static let dayCoachPending = "rally.dayCoachPending"
     static let outbox = "rally.sync.outbox.v1"
-    /// When true, Mixpanel must not initialize or send events.
+    /// Legacy opt-out key from older builds. Cleared on launch; analytics are always on.
     static let analyticsOptOut = "rally.analytics.optOut"
     static let schemaVersion = 1
 }

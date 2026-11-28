@@ -87,6 +87,21 @@ enum Theme {
     static let textSecondary = Color.rallyAdaptive(light: 0x454042, dark: 0xA8B0BA)
     static let textMuted = Color.rallyAdaptive(light: 0x6A6466, dark: 0x7E8792)
 
+    /// Stable crimson stage behind the white/silver production wordmark in both appearances.
+    static let brandMarkSurface = Color.rallyAdaptive(light: 0xC8102E, dark: 0x8B1A1A)
+    static let brandMarkShadow = Color.rallyAdaptive(light: 0x8B1A1A, dark: 0x000000, lightAlpha: 0.22, darkAlpha: 0.38)
+
+    // Exported story artwork. These remain centralized even though story images
+    // have a fixed appearance independent of the device's current color scheme.
+    static let shareNightTop = Color(hex: 0x12070A)
+    static let shareNightBottom = Color(hex: 0x050405)
+    static let shareDayTop = Color(hex: 0xD61D37)
+    static let shareDayBottom = Color(hex: 0x760D20)
+    static let shareText = Color.white
+    static let shareTextSecondary = Color.white.opacity(0.68)
+    static let shareSurface = Color.white.opacity(0.10)
+    static let shareHairline = Color.white.opacity(0.20)
+
     // Aliases
     static let background = bg
     static let card = Color.rallyAdaptive(light: 0xFFFFFF, dark: 0x1A1214, lightAlpha: 0.96, darkAlpha: 0.62)
@@ -134,6 +149,30 @@ enum Theme {
         if locomotion == .stopped { return textSecondary }
         if locomotion == .slowing { return warn }
         return ringColor(state)
+    }
+}
+
+/// Canonical in-app rendering of the runner-R wordmark. Its semantic backdrop keeps
+/// the white/silver artwork legible in both light and dark appearances.
+struct RallyBrandMark: View {
+    var height: CGFloat = 24
+    var showsBackdrop = true
+
+    var body: some View {
+        Image("RallyWordmark")
+            .resizable()
+            .scaledToFit()
+            .frame(height: height)
+            .padding(.horizontal, showsBackdrop ? height * 0.42 : 0)
+            .padding(.vertical, showsBackdrop ? height * 0.22 : 0)
+            .background {
+                if showsBackdrop {
+                    RoundedRectangle(cornerRadius: height * 0.28, style: .continuous)
+                        .fill(Theme.brandMarkSurface)
+                        .shadow(color: Theme.brandMarkShadow, radius: height * 0.28, y: height * 0.12)
+                }
+            }
+            .accessibilityLabel("R Ally")
     }
 }
 
@@ -265,48 +304,84 @@ struct SectionLabel: View {
     }
 }
 
-// MARK: - Liquid Glass (iOS 26+) with readable Material fallbacks
+// MARK: - Liquid Glass (chrome) + row fills (content)
+//
+// System TabView owns the floating iOS 26 tab bar glass. Custom glass is only for
+// floating chrome (FABs / overlays / tip sheets). Content rows use soft fills —
+// never nested glass-on-glass. Path: Reduce Transparency → solid → iOS 26 glassEffect
+// → else ultraThinMaterial. Group sibling glass with GlassEffectContainer.
 
 enum RallyGlassStyle {
-    /// Frosted panel for cards / sheets. Prefer this for text-heavy surfaces.
+    /// Frosted floating panel / sheet chrome.
     case regular
-    /// Lighter frost for nested chips inside a card.
+    /// Lighter frost for nested chrome chips (not content rows).
     case clear
-    /// Soft accent wash (use sparingly).
+    /// Soft accent wash on chrome (use sparingly).
     case tinted
-    /// Pressable control chrome without a heavy tint wash.
+    /// Pressable control chrome.
     case interactive
 }
 
 extension View {
-    /// Liquid Glass when available; denser materials on older OS so type stays readable.
-    @ViewBuilder
+    /// System Liquid Glass for **floating chrome**. Respects Reduce Transparency.
     func rallyGlass(
         _ style: RallyGlassStyle = .regular,
         in shape: some Shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous),
         tint: Color? = nil
     ) -> some View {
-        if #available(iOS 26.0, *) {
-            switch style {
-            case .regular:
-                self.glassEffect(.regular, in: shape)
-            case .clear:
-                self.glassEffect(.clear, in: shape)
-            case .tinted:
-                self.glassEffect(.regular.tint((tint ?? Theme.ember).opacity(0.45)), in: shape)
-            case .interactive:
-                if let tint {
-                    self.glassEffect(.regular.interactive().tint(tint.opacity(0.40)), in: shape)
-                } else {
-                    self.glassEffect(.regular.interactive(), in: shape)
+        modifier(RallyGlassModifier(style: style, shape: shape, tint: tint))
+    }
+
+    func rallyGlassCapsule(_ style: RallyGlassStyle = .regular, tint: Color? = nil) -> some View {
+        rallyGlass(style, in: Capsule(), tint: tint)
+    }
+
+    func rallyGlassCircle(_ style: RallyGlassStyle = .interactive, tint: Color? = nil) -> some View {
+        rallyGlass(style, in: Circle(), tint: tint)
+    }
+
+    /// Soft translucent fill for **content rows / cards** (not Liquid Glass).
+    func rallyRowFill(
+        in shape: some Shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous),
+        accent: Color? = nil
+    ) -> some View {
+        modifier(RallyRowFillModifier(shape: shape, accent: accent))
+    }
+}
+
+private struct RallyGlassModifier<S: Shape>: ViewModifier {
+    var style: RallyGlassStyle
+    var shape: S
+    var tint: Color?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(shape.fill(Theme.surfaceRaised))
+                .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
+        } else if #available(iOS 26.0, *) {
+            Group {
+                switch style {
+                case .regular:
+                    content.glassEffect(.regular, in: shape)
+                case .clear:
+                    content.glassEffect(.clear, in: shape)
+                case .tinted:
+                    content.glassEffect(.regular.tint((tint ?? Theme.ember).opacity(0.45)), in: shape)
+                case .interactive:
+                    if let tint {
+                        content.glassEffect(.regular.interactive().tint(tint.opacity(0.40)), in: shape)
+                    } else {
+                        content.glassEffect(.regular.interactive(), in: shape)
+                    }
                 }
             }
         } else {
-            self
+            content
                 .background {
                     ZStack {
-                        shape.fill(Theme.surfaceRaised.opacity(style == .clear ? 0.55 : 0.92))
-                        shape.fill(.thinMaterial)
+                        shape.fill(.ultraThinMaterial)
                         if style == .tinted || (style == .interactive && tint != nil) {
                             shape.fill((tint ?? Theme.ember).opacity(0.16))
                         }
@@ -315,15 +390,28 @@ extension View {
                 .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
         }
     }
+}
 
-    @ViewBuilder
-    func rallyGlassCapsule(_ style: RallyGlassStyle = .regular, tint: Color? = nil) -> some View {
-        rallyGlass(style, in: Capsule(), tint: tint)
-    }
+private struct RallyRowFillModifier<S: Shape>: ViewModifier {
+    var shape: S
+    var accent: Color?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
-    @ViewBuilder
-    func rallyGlassCircle(_ style: RallyGlassStyle = .interactive, tint: Color? = nil) -> some View {
-        rallyGlass(style, in: Circle(), tint: tint)
+    func body(content: Content) -> some View {
+        let fillOpacity: Double = reduceTransparency
+            ? (colorScheme == .dark ? 0.92 : 0.96)
+            : (colorScheme == .dark ? 0.55 : 0.72)
+        content
+            .background {
+                ZStack {
+                    shape.fill(Theme.surfaceRaised.opacity(fillOpacity))
+                    if let accent {
+                        shape.fill(accent.opacity(colorScheme == .dark ? 0.10 : 0.07))
+                    }
+                }
+            }
+            .overlay(shape.stroke(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -334,7 +422,8 @@ struct HairlineCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            // Content panel — translucent row fill, not Liquid Glass.
+            .rallyRowFill(in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -503,28 +592,31 @@ struct GoalStepper: View {
 
 /// Vertical +/− stack used on Home glass card.
 struct VerticalGoalStepper: View {
+    var canDecrease = true
     var onMinus: () -> Void
     var onPlus: () -> Void
 
     var body: some View {
         VStack(spacing: 8) {
-            step("plus", "Increase distance", onPlus)
-            step("minus", "Decrease distance", onMinus)
+            step("plus", "Increase distance", enabled: true, onPlus)
+            step("minus", "Decrease distance", enabled: canDecrease, onMinus)
         }
     }
 
-    func step(_ icon: String, _ a11y: String, _ action: @escaping () -> Void) -> some View {
+    func step(_ icon: String, _ a11y: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: 40, height: 40)
-                .rallyGlassCircle(.interactive, tint: nil)
+                .foregroundStyle(enabled ? Theme.textPrimary : Theme.textMuted)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .rallyRowFill(in: Circle(), accent: enabled ? Theme.ember : nil)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(a11y)
     }
 }

@@ -36,7 +36,7 @@ struct RallyTimeline: View {
             }
             .frame(height: 88)
             .padding(16)
-            .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .rallyRowFill(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
     }
 }

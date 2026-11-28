@@ -3,6 +3,7 @@ import Mixpanel
 
 /// One Mixpanel client. Debug and Release each carry a single project token from the build.
 ///
+/// Product analytics are always on when a token is configured. There is no in-app opt-out.
 /// Guest installs identify with a local anonymous UUID. On Firebase sign-in we identify
 /// with the account uid; on sign-out / delete we reset back to anonymous.
 /// `device_paired` is intentionally not sent until wearable pairing works.
@@ -10,47 +11,24 @@ import Mixpanel
 enum RallyAnalytics {
     private static var started = false
     private static var configured = false
+    private static var hasSeenActiveScene = false
     private static var memory = AnalyticsMemory.new(now: Date())
-
-    static var isOptedOut: Bool {
-        UserDefaults.standard.bool(forKey: AccountKeys.analyticsOptOut)
-    }
 
     static func start() {
         guard !started else { return }
         started = true
+        // Older builds stored an opt-out preference. Clear it so past opt-outs do not stick.
+        UserDefaults.standard.removeObject(forKey: AccountKeys.analyticsOptOut)
         memory = AnalyticsStore.load()
         AnalyticsStore.save(memory)
-        guard !isOptedOut else { return }
         bootstrapMixpanel()
-    }
-
-    /// Corner toggle. Opting out clears the Mixpanel identity; opting back in restarts it.
-    static func setOptOut(_ optedOut: Bool) {
-        let previous = isOptedOut
-        UserDefaults.standard.set(optedOut, forKey: AccountKeys.analyticsOptOut)
-        guard previous != optedOut else { return }
-        if optedOut {
-            if configured {
-                Mixpanel.mainInstance().optOutTracking()
-                Mixpanel.mainInstance().reset()
-            }
-            configured = false
-            started = true
-        } else {
-            configured = false
-            started = false
-            start()
-            if let uid = UserDefaults.standard.string(forKey: AccountKeys.ownerUid), !uid.isEmpty {
-                identifyAccount(uid: uid)
-            }
-        }
     }
 
     private static func bootstrapMixpanel() {
         let token = bundleToken()
         guard !token.isEmpty else { return }
         let instance = Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+        instance.serverURL = apiHost
         instance.loggingEnabled = false
         instance.optInTracking()
         let accountId = UserDefaults.standard.string(forKey: AccountKeys.ownerUid)
@@ -58,13 +36,15 @@ enum RallyAnalytics {
         instance.registerSuperProperties([
             "app_version": appVersion,
             "build_type": buildType,
+            "event_source": "ios_app",
+            "environment": environment,
             "auth_state": accountId == nil ? "local" : "account",
         ])
         configured = true
+        track("app_cold_launch")
     }
 
     static func identifyAccount(uid: String?) {
-        guard !isOptedOut else { return }
         guard configured, let uid, !uid.isEmpty else { return }
         let instance = Mixpanel.mainInstance()
         instance.identify(distinctId: uid)
@@ -74,7 +54,6 @@ enum RallyAnalytics {
     }
 
     static func resetIdentity() {
-        guard !isOptedOut else { return }
         guard configured else { return }
         let instance = Mixpanel.mainInstance()
         instance.reset()
@@ -82,6 +61,8 @@ enum RallyAnalytics {
         instance.registerSuperProperties([
             "app_version": appVersion,
             "build_type": buildType,
+            "event_source": "ios_app",
+            "environment": environment,
             "auth_state": "local",
         ])
         flush()
@@ -218,6 +199,34 @@ enum RallyAnalytics {
         ])
     }
 
+    static func runCostSummary(_ summary: RunCostSummary) {
+        track("run_cost_summary", summary.mixpanelProperties)
+        flush()
+    }
+
+    #if DEBUG
+    /// A simulator-only end-to-end ingestion check. Product dashboards must
+    /// exclude `diagnostic_event=true` as documented in the event catalogue.
+    static func sendCostDiagnostic() {
+        var summary = RunCostSummary(
+            runID: UUID(), distanceM: 1_000, durationSeconds: 360, pricing: .current
+        )
+        summary.liveInput = 100
+        summary.liveOutput = 20
+        summary.liveRequests = 1
+        summary.reportInput = 150
+        summary.reportOutput = 75
+        summary.reportRequests = 1
+        summary.fishBytes = 80
+        summary.fishRequests = 1
+        var properties = summary.mixpanelProperties
+        properties["diagnostic_event"] = true
+        properties["diagnostic_name"] = "ios_simulator_completed_run_cost_v1"
+        track("run_cost_summary", properties)
+        flush()
+    }
+    #endif
+
     static func healthSaved(source: String) {
         track("health_saved", ["source": source])
     }
@@ -252,6 +261,21 @@ enum RallyAnalytics {
         setPeople(["runner_level": level])
     }
 
+    static func appDidBecomeActive() {
+        guard started else { return }
+        guard hasSeenActiveScene else {
+            hasSeenActiveScene = true
+            return
+        }
+        track("app_foreground_return")
+    }
+
+    static func appDidEnterBackground() {
+        guard started else { return }
+        track("app_backgrounded")
+        flush()
+    }
+
     private static func emitActivated() {
         let days = AnalyticsMemory.daysSinceInstall(
             installAt: memory.installAt,
@@ -264,17 +288,17 @@ enum RallyAnalytics {
     }
 
     private static func track(_ name: String, _ properties: [String: MixpanelType] = [:]) {
-        guard !isOptedOut, configured else { return }
+        guard configured else { return }
         Mixpanel.mainInstance().track(event: name, properties: properties)
     }
 
     private static func setPeople(_ properties: [String: MixpanelType]) {
-        guard !isOptedOut, configured else { return }
+        guard configured else { return }
         Mixpanel.mainInstance().people.set(properties: properties)
     }
 
     private static func flush() {
-        guard !isOptedOut, configured else { return }
+        guard configured else { return }
         Mixpanel.mainInstance().flush()
     }
 
@@ -297,5 +321,103 @@ enum RallyAnalytics {
         #else
         "release"
         #endif
+    }
+
+    private static var environment: String {
+        #if DEBUG
+        "development"
+        #else
+        "production"
+        #endif
+    }
+
+    private static var apiHost: String {
+        let configured = ((Bundle.main.object(forInfoDictionaryKey: "MIXPANEL_API_HOST") as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = ["https://api.mixpanel.com", "https://api-eu.mixpanel.com"]
+        return allowed.contains(configured) ? configured : "https://api-eu.mixpanel.com"
+    }
+}
+
+struct MLPricingCatalog: Codable, Sendable, Equatable {
+    var version: String
+    var effectiveAt: String
+    var anthropicInputPerMillion: Double
+    var anthropicOutputPerMillion: Double
+    var fishPerMillionUTF8Bytes: Double
+    var elevenLabsPerThousandCharacters: Double
+
+    static let current = MLPricingCatalog(
+        version: "2026-11-27-v1",
+        effectiveAt: "2026-11-27T00:00:00Z",
+        anthropicInputPerMillion: 0.10,
+        anthropicOutputPerMillion: 0.50,
+        fishPerMillionUTF8Bytes: 15,
+        elevenLabsPerThousandCharacters: 0.04
+    )
+}
+
+enum CostFunction: String, Sendable { case liveCoach = "live_coach", postRunReport = "post_run_report" }
+
+struct RunCostSummary: Codable, Sendable {
+    var runID: UUID
+    var distanceM: Double
+    var durationSeconds: Double
+    var pricing: MLPricingCatalog
+    var liveInput = 0, liveOutput = 0, liveRequests = 0
+    var reportInput = 0, reportOutput = 0, reportRequests = 0
+    var fishBytes = 0, fishRequests = 0
+    var elevenCharacters = 0, elevenRequests = 0
+    var memoryHits = 0, diskHits = 0, dedupJoins = 0, fallbacks = 0
+
+    var liveCost: Double { Double(liveInput) / 1_000_000 * pricing.anthropicInputPerMillion + Double(liveOutput) / 1_000_000 * pricing.anthropicOutputPerMillion }
+    var reportCost: Double { Double(reportInput) / 1_000_000 * pricing.anthropicInputPerMillion + Double(reportOutput) / 1_000_000 * pricing.anthropicOutputPerMillion }
+    var fishCost: Double { Double(fishBytes) / 1_000_000 * pricing.fishPerMillionUTF8Bytes }
+    var elevenCost: Double { Double(elevenCharacters) / 1_000 * pricing.elevenLabsPerThousandCharacters }
+    var totalCost: Double { liveCost + reportCost + fishCost + elevenCost }
+
+    var mixpanelProperties: [String: MixpanelType] {
+        ["$insert_id": "run_cost_\(runID.uuidString)", "run_id": runID.uuidString,
+         "distance_m": distanceM, "duration_seconds": durationSeconds,
+         "pricing_version": pricing.version, "pricing_effective_at": pricing.effectiveAt, "currency": "USD",
+         "anthropic_live_model": "claude-haiku-5-5", "anthropic_live_input_tokens": liveInput, "anthropic_live_output_tokens": liveOutput, "anthropic_live_requests": liveRequests, "anthropic_live_cost_usd": liveCost,
+         "anthropic_report_model": "claude-haiku-5-5", "anthropic_report_input_tokens": reportInput, "anthropic_report_output_tokens": reportOutput, "anthropic_report_requests": reportRequests, "anthropic_report_cost_usd": reportCost,
+         "fish_tts_model": "s2-pro", "fish_tts_utf8_bytes": fishBytes, "fish_tts_requests": fishRequests, "fish_tts_cost_usd": fishCost,
+         "elevenlabs_tts_model": "eleven_turbo_v2_5", "elevenlabs_tts_characters": elevenCharacters, "elevenlabs_tts_requests": elevenRequests, "elevenlabs_tts_cost_usd": elevenCost,
+         "tts_memory_cache_hits": memoryHits, "tts_disk_cache_hits": diskHits, "tts_dedup_joins": dedupJoins, "tts_fallback_count": fallbacks,
+         "llm_cost_usd": liveCost + reportCost, "tts_cost_usd": fishCost + elevenCost, "cost_total_usd": totalCost,
+         "cost_per_km_usd": distanceM > 0 ? totalCost / (distanceM / 1_000) : 0]
+    }
+}
+
+actor RunCostLedger {
+    static let shared = RunCostLedger()
+    private var current = RunCostSummary(runID: UUID(), distanceM: 0, durationSeconds: 0, pricing: .current)
+    private var active = false
+
+    func begin() {
+        current = RunCostSummary(runID: UUID(), distanceM: 0, durationSeconds: 0, pricing: .current)
+        active = true
+    }
+    func anthropic(input: Int, output: Int, function: CostFunction) {
+        guard active else { return }
+        if function == .liveCoach { current.liveInput += input; current.liveOutput += output; current.liveRequests += 1 }
+        else { current.reportInput += input; current.reportOutput += output; current.reportRequests += 1 }
+    }
+    func ttsNetwork(provider: CloudTTSProvider, text: String) {
+        guard active else { return }
+        if provider == .fishAudio { current.fishBytes += text.utf8.count; current.fishRequests += 1 }
+        if provider == .elevenLabs { current.elevenCharacters += text.count; current.elevenRequests += 1 }
+    }
+    func cacheHit(memory: Bool) {
+        guard active else { return }
+        if memory { current.memoryHits += 1 } else { current.diskHits += 1 }
+    }
+    func dedupJoin() { if active { current.dedupJoins += 1 } }
+    func fallback() { if active { current.fallbacks += 1 } }
+    func finalize(runID: UUID, distanceM: Double, duration: Double) -> RunCostSummary {
+        current.runID = runID; current.distanceM = distanceM; current.durationSeconds = duration
+        active = false
+        return current
     }
 }

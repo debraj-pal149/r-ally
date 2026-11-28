@@ -3,6 +3,33 @@ import XCTest
 
 final class CloudTTSTests: XCTestCase {
 
+    private actor RequestCounter {
+        private(set) var value = 0
+        func increment() { value += 1 }
+    }
+
+    func testIdenticalConcurrentTTSRequestsShareOneProviderOperation() async throws {
+        let pool = InFlightDataRequestPool()
+        let counter = RequestCounter()
+        let expected = Data("one paid response".utf8)
+
+        async let first = pool.value(for: "fish:sarge:same line") {
+            await counter.increment()
+            try await Task.sleep(for: .milliseconds(100))
+            return expected
+        }
+        async let second = pool.value(for: "fish:sarge:same line") {
+            await counter.increment()
+            return expected
+        }
+
+        let (firstResult, secondResult) = try await (first, second)
+        let providerRequestCount = await counter.value
+        XCTAssertEqual([firstResult.data, secondResult.data], [expected, expected])
+        XCTAssertEqual([firstResult.joined, secondResult.joined].filter { $0 }.count, 1)
+        XCTAssertEqual(providerRequestCount, 1)
+    }
+
     func testTop5VoicesDefined() {
         XCTAssertEqual(CoachVoiceOption.catalog.count, Persona.all.count)
         XCTAssertGreaterThanOrEqual(CoachVoiceOption.top5.count, 5)
@@ -10,6 +37,25 @@ final class CloudTTSTests: XCTestCase {
         XCTAssertEqual(defaultVoice.title, "Sarge")
         XCTAssertFalse(defaultVoice.previewText.isEmpty)
         XCTAssertTrue(Persona.all.contains(where: \.prefersFemale))
+    }
+
+    func testEveryCoachHasDistinctCrossProviderVoiceMapping() {
+        let fish = Persona.all.map(\.voiceId)
+        let eleven = Persona.all.compactMap(\.elevenLabsVoiceId)
+        XCTAssertEqual(fish.count, Persona.all.count)
+        XCTAssertEqual(eleven.count, Persona.all.count)
+        XCTAssertEqual(Set(fish).count, Persona.all.count)
+        XCTAssertEqual(Set(eleven).count, Persona.all.count)
+        XCTAssertTrue(fish.allSatisfy { !$0.isEmpty })
+        XCTAssertTrue(eleven.allSatisfy { !$0.isEmpty })
+    }
+
+    func testDeliveryContractIsSharedAcrossCloudProviders() {
+        XCTAssertEqual(CloudVoiceDeliverySettings.speakingSpeed, 1.0)
+        XCTAssertTrue(CloudVoiceDeliverySettings.normalizeLoudness)
+        XCTAssertGreaterThan(CloudVoiceDeliverySettings.elevenExpressiveness, 0)
+        XCTAssertEqual(CloudVoiceDeliverySettings.playbackRate, 1.05)
+        XCTAssertEqual(CloudVoiceDeliverySettings.playbackVolume, 1.0)
     }
 
     func testCoachTextFormatting() {
@@ -36,10 +82,64 @@ final class CloudTTSTests: XCTestCase {
         XCTAssertEqual(engine.activeVoiceOption.title, "The Southpaw")
     }
 
+    @MainActor
+    func testCallInterruptionBlocksWorkAndRecoversCleanly() async {
+        let engine = SpeechEngine()
+
+        engine.handleInterruptionBegan()
+        XCTAssertEqual(engine.interruptionPhase, .interrupted)
+        XCTAssertTrue(engine.callInterrupted)
+        XCTAssertTrue(engine.mustStaySilent)
+
+        engine.prefetch("This must never create paid work")
+        XCTAssertEqual(engine.pendingPrefetchCount, 0)
+
+        // Repeated notifications must be idempotent.
+        engine.handleInterruptionBegan()
+        XCTAssertEqual(engine.interruptionPhase, .interrupted)
+
+        engine.handleInterruptionEnded()
+        XCTAssertEqual(engine.interruptionPhase, .recovering)
+        XCTAssertTrue(engine.mustStaySilent)
+
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(engine.interruptionPhase, .ready)
+        XCTAssertFalse(engine.callInterrupted)
+        XCTAssertFalse(engine.mustStaySilent)
+    }
+
+    @MainActor
+    func testCallRecoveryDoesNotOverrideManualMute() async {
+        let engine = SpeechEngine()
+        engine.muted = true
+
+        engine.handleInterruptionBegan()
+        engine.handleInterruptionEnded()
+        try? await Task.sleep(for: .milliseconds(400))
+
+        XCTAssertEqual(engine.interruptionPhase, .ready)
+        XCTAssertTrue(engine.mustStaySilent)
+    }
+
     func testActiveProviderPrecedence() {
         // When Fish Audio key is present, provider is fishAudio
         let provider = CloudTTSService.activeProvider
         // In local test environment, Fish key is present in .env
         XCTAssertTrue(provider == .fishAudio || provider == .appleFallback || provider == .elevenLabs)
+    }
+
+    func testRuntimeFallbackChainUsesFishThenElevenThenApple() {
+        XCTAssertEqual(
+            CloudTTSService.providerChain(fishKey: "fish", elevenKey: "eleven"),
+            [.fishAudio, .elevenLabs, .appleFallback]
+        )
+        XCTAssertEqual(
+            CloudTTSService.providerChain(fishKey: "", elevenKey: "eleven"),
+            [.elevenLabs, .appleFallback]
+        )
+        XCTAssertEqual(
+            CloudTTSService.providerChain(fishKey: "", elevenKey: ""),
+            [.appleFallback]
+        )
     }
 }

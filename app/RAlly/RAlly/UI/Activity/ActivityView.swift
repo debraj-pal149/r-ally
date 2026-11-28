@@ -83,7 +83,7 @@ struct ActivityView: View {
             }
         }
         .padding(18)
-        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func statTile(label: String, value: String, unit: String) -> some View {
@@ -104,7 +104,7 @@ struct ActivityView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
-        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var personalBestsSection: some View {
@@ -135,7 +135,7 @@ struct ActivityView: View {
                     .padding(.vertical, 16)
                     Spacer()
                 }
-                .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .rallyRowFill(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             } else {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     ForEach(badges) { badge in
@@ -157,7 +157,7 @@ struct ActivityView: View {
                                 .foregroundColor(Theme.secondaryText.opacity(0.8))
                         }
                         .padding(14)
-                        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .rallyRowFill(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
             }
@@ -214,7 +214,7 @@ struct ActivityView: View {
                                     .foregroundColor(Theme.secondaryText.opacity(0.6))
                             }
                             .padding(16)
-                            .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .rallyRowFill(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }

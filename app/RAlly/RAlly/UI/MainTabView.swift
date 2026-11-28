@@ -1,6 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
-enum MainTab: String, CaseIterable, Identifiable {
+enum MainTab: String, CaseIterable, Identifiable, Hashable {
     case run = "run"
     case activity = "activity"
     case profile = "profile"
@@ -17,6 +20,16 @@ enum MainTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Tab item title (Title Case) for UIKit label matching under Liquid Glass.
+    var tabItemTitle: String {
+        switch self {
+        case .run: return "Run"
+        case .activity: return "Activity"
+        case .profile: return "Profile"
+        case .corner: return "Corner"
+        }
+    }
+
     var icon: String {
         switch self {
         case .run: return "figure.run"
@@ -29,111 +42,178 @@ enum MainTab: String, CaseIterable, Identifiable {
 
 struct MainTabView: View {
     @Environment(AppModel.self) private var model
-    @Namespace private var tabGlassNamespace
+    @AppStorage(AccountKeys.dayCoachPending) private var dayCoachPending = false
 
     var body: some View {
-        Group {
-            switch model.selectedTab {
-            case .run:
+        @Bindable var model = model
+        ZStack {
+            // System TabView → floating Liquid Glass tab bar on iOS 26 (Apple default).
+            // Keep content on the canvas; chrome stays on the system glass layer.
+            TabView(selection: $model.selectedTab) {
                 HomeView()
-            case .activity:
+                    .tabItem {
+                        Label(MainTab.run.tabItemTitle, systemImage: MainTab.run.icon)
+                    }
+                    .tag(MainTab.run)
+
                 ActivityView()
-            case .profile:
+                    .tabItem {
+                        Label(MainTab.activity.tabItemTitle, systemImage: MainTab.activity.icon)
+                    }
+                    .tag(MainTab.activity)
+
                 ProfileView()
-            case .corner:
+                    .tabItem {
+                        Label(MainTab.profile.tabItemTitle, systemImage: MainTab.profile.icon)
+                    }
+                    .tag(MainTab.profile)
+
                 SettingsView()
+                    .tabItem {
+                        Label(MainTab.corner.tabItemTitle, systemImage: MainTab.corner.icon)
+                    }
+                    .tag(MainTab.corner)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Inset (not ZStack overlay): content lays out above the bar, and the
-        // chrome layer owns bottom hit-testing so list/CTA taps can't steal tabs.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            customTabBar
+            .tint(Theme.ember)
+            .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+            // Minimize skipped (d·ally never shipped it); coach Activity frames stay stable.
+            .onChange(of: model.selectedTab) { _, _ in
+                Haptics.selection()
+                refreshTabAnchors()
+            }
+
+            // Invisible bridge: deep-walk UITabBar so coach can light Activity under Liquid Glass nesting.
+            TabBarAnchorBridge()
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            if dayCoachPending {
+                RunCoachOverlay()
+                    .zIndex(50)
+            }
         }
         .ignoresSafeArea(.keyboard)
-    }
-
-    private var customTabBar: some View {
-        VStack(spacing: 0) {
-            Group {
-                if #available(iOS 26.0, *) {
-                    GlassEffectContainer(spacing: 12) {
-                        tabBarContent
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                    }
-                } else {
-                    tabBarContent
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
-                }
+        .onAppear {
+            // Let the system tab bar finish laying out before reading frames.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                refreshTabAnchors()
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 8)
-            // Sit above the home indicator so tab labels are not clipped.
-            .safeAreaPadding(.bottom, 10)
-            .shadow(color: Theme.emberDeep.opacity(0.22), radius: 16, y: 8)
-        }
-        .frame(maxWidth: .infinity)
-        // Full-width invisible hit shield: floating capsule alone left gaps
-        // where Activity rows / Home CTA received taps meant for RUN/HOME.
-        .contentShape(Rectangle())
-        .background {
-            Color.clear
-                .contentShape(Rectangle())
-                .ignoresSafeArea(edges: .bottom)
         }
     }
 
-    private var tabBarContent: some View {
-        HStack(spacing: 0) {
-            ForEach(MainTab.allCases) { tab in
-                let on = model.selectedTab == tab
-                Button {
-                    Haptics.selection()
-                    withAnimation(Theme.spring) { model.selectedTab = tab }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 16, weight: on ? .black : .semibold))
-                        Text(tab.title)
-                            .font(Theme.font(size: 9.5, weight: on ? .black : .bold))
-                            .tracking(1.0)
-                    }
-                    .foregroundStyle(on ? Theme.emberSoft : Theme.secondaryText.opacity(0.85))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 4)
-                    // Enlarge tap target to full tab cell, not just glyph+label.
-                    .contentShape(Rectangle())
-                    .background {
-                        if on {
-                            Capsule()
-                                .fill(Theme.ember.opacity(0.18))
-                                .overlay(Capsule().stroke(Theme.emberDeep.opacity(0.35), lineWidth: 1))
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .modifier(TabGlassIDModifier(id: tab.id, namespace: tabGlassNamespace, enabled: on))
+    private func refreshTabAnchors() {
+        #if os(iOS)
+        if let frame = TabBarFrameFinder.globalFrame(matchingTitle: MainTab.activity.tabItemTitle)
+            ?? TabBarFrameFinder.globalFrame(matchingTitle: MainTab.activity.title) {
+            RunCoachAnchorStore.shared.update(.activityTab, frame: frame)
+        }
+        #endif
+    }
+}
+
+// MARK: - UIKit deep walk (Liquid Glass nests tab buttons)
+
+#if os(iOS)
+private struct TabBarAnchorBridge: UIViewRepresentable {
+    func makeUIView(context: Context) -> BridgeView {
+        let v = BridgeView()
+        v.onLayout = {
+            if let frame = TabBarFrameFinder.globalFrame(matchingTitle: MainTab.activity.tabItemTitle)
+                ?? TabBarFrameFinder.globalFrame(matchingTitle: MainTab.activity.title) {
+                RunCoachAnchorStore.shared.update(.activityTab, frame: frame)
             }
+        }
+        return v
+    }
+
+    func updateUIView(_ uiView: BridgeView, context: Context) {
+        uiView.onLayout?()
+    }
+
+    final class BridgeView: UIView {
+        var onLayout: (() -> Void)?
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout?()
+        }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.onLayout?() }
         }
     }
 }
 
-private struct TabGlassIDModifier: ViewModifier {
-    var id: String
-    var namespace: Namespace.ID
-    var enabled: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), enabled {
-            content.glassEffectID(id, in: namespace)
-        } else {
-            content
+/// Shared with RunCoach so Activity spotlight can deep-walk nested Liquid Glass tab buttons.
+@MainActor
+enum TabBarFrameFinder {
+    /// Walks nested Liquid Glass chrome to find a tab button by accessibility / label text.
+    static func globalFrame(matchingTitle title: String) -> CGRect? {
+        let needle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return nil }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows where !window.isHidden {
+                if let bar = findTabBar(in: window) {
+                    if let match = findButton(in: bar, title: needle) {
+                        return match.convert(match.bounds, to: nil)
+                    }
+                }
+            }
         }
+        return nil
+    }
+
+    private static func findTabBar(in root: UIView) -> UITabBar? {
+        if let bar = root as? UITabBar { return bar }
+        for child in root.subviews {
+            if let found = findTabBar(in: child) { return found }
+        }
+        return nil
+    }
+
+    private static func findButton(in root: UIView, title: String) -> UIView? {
+        let className = String(describing: type(of: root))
+        let looksLikeTabButton =
+            className.contains("TabBarButton")
+            || className.contains("UITabBarButton")
+            || root is UIControl
+
+        if looksLikeTabButton, labelMatches(root, title: title) {
+            return root
+        }
+        for child in root.subviews {
+            if let found = findButton(in: child, title: title) { return found }
+        }
+        // Also match by accessibility label on any nested view, then return nearest control-ish ancestor.
+        if let label = root.accessibilityLabel?.lowercased(), label.contains(title) {
+            return nearestButtonish(root)
+        }
+        return nil
+    }
+
+    private static func labelMatches(_ view: UIView, title: String) -> Bool {
+        if let a = view.accessibilityLabel?.lowercased(), a.contains(title) { return true }
+        if let button = view as? UIButton {
+            if let t = button.title(for: .normal)?.lowercased(), t.contains(title) { return true }
+        }
+        for child in view.subviews {
+            if let label = child as? UILabel, let text = label.text?.lowercased(), text.contains(title) {
+                return true
+            }
+            if labelMatches(child, title: title) { return true }
+        }
+        return false
+    }
+
+    private static func nearestButtonish(_ view: UIView) -> UIView {
+        var current: UIView? = view
+        while let c = current {
+            let name = String(describing: type(of: c))
+            if name.contains("TabBarButton") || c is UIControl { return c }
+            current = c.superview
+        }
+        return view
     }
 }
+#endif

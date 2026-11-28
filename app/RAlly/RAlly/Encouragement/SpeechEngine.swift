@@ -4,6 +4,12 @@ import AVFoundation
 import UIKit
 #endif
 
+enum AudioInterruptionPhase: Equatable {
+    case ready
+    case interrupted
+    case recovering
+}
+
 @Observable
 @MainActor
 final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
@@ -20,11 +26,16 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
     private var speakGeneration: UInt64 = 0
     /// Cancels a pending soft-deactivate so a short call cannot leave the session dead.
     private var deactivateGeneration: UInt64 = 0
+    private var synthesisTask: Task<Void, Never>?
+    private var recoveryTask: Task<Void, Never>?
+    private var prefetchTasks: [UUID: Task<Void, Never>] = [:]
+    private var needsAudioEngineRecovery = false
 
     var voiceId: String = CoachVoiceOption.defaultVoiceId
     var muted = false
-    /// Hard block while a phone call / Siri / other audio session interruption is active.
-    var callInterrupted = false
+    private(set) var interruptionPhase: AudioInterruptionPhase = .ready
+    /// Back-compatible signal used by the run engine and UI.
+    var callInterrupted: Bool { interruptionPhase != .ready }
     var speaking = false
     var isPreviewing = false
     var previewingVoiceId: String?
@@ -33,8 +44,10 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
     /// Do NOT gate on `secondaryAudioShouldBeSilencedHint` — that is often true
     /// while Spotify/podcasts play via mixWithOthers and would mute coaching entirely.
     var mustStaySilent: Bool {
-        muted || callInterrupted
+        muted || interruptionPhase != .ready
     }
+
+    var pendingPrefetchCount: Int { prefetchTasks.count }
 
     var activeVoiceOption: CoachVoiceOption {
         CoachVoiceOption.find(voiceId)
@@ -89,22 +102,74 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
 
             switch type {
             case .began:
-                // Mirror mute: hard silence + block new lines until the call ends.
-                self.callInterrupted = true
-                self.silenceNow()
+                Task { @MainActor [weak self] in self?.handleInterruptionBegan() }
             case .ended:
-                self.callInterrupted = false
-                // Restore route without ducking music; do not resume the cut mid-line.
-                self.activateSession(duckOthers: false)
+                Task { @MainActor [weak self] in self?.handleInterruptionEnded() }
             @unknown default:
                 break
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.needsAudioEngineRecovery = true }
+        }
+
+        for name in [AVAudioSession.mediaServicesWereLostNotification, AVAudioSession.mediaServicesWereResetNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.needsAudioEngineRecovery = true
+                    if self.interruptionPhase == .ready {
+                        self.booth.recover()
+                        self.needsAudioEngineRecovery = false
+                        self.activateSession(duckOthers: false)
+                    }
+                }
             }
         }
         #endif
     }
 
     func prefetch(_ text: String) {
-        CloudTTSService.shared.prefetch(text: Self.coachText(text), voiceId: voiceId)
+        guard !mustStaySilent else { return }
+        let id = UUID()
+        let spoken = Self.coachText(text)
+        let selectedVoice = voiceId
+        prefetchTasks[id] = Task { @MainActor [weak self] in
+            _ = try? await CloudTTSService.shared.synthesize(text: spoken, voiceId: selectedVoice)
+            self?.prefetchTasks[id] = nil
+        }
+    }
+
+    func handleInterruptionBegan() {
+        guard interruptionPhase != .interrupted else { return }
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        interruptionPhase = .interrupted
+        needsAudioEngineRecovery = true
+        cancelCloudWork()
+        silenceNow()
+    }
+
+    func handleInterruptionEnded() {
+        guard interruptionPhase == .interrupted else { return }
+        interruptionPhase = .recovering
+        recoveryTask?.cancel()
+        recoveryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.interruptionPhase == .recovering else { return }
+            if self.needsAudioEngineRecovery {
+                self.booth.recover()
+                self.needsAudioEngineRecovery = false
+            }
+            self.activateSession(duckOthers: false)
+            self.interruptionPhase = .ready
+            self.recoveryTask = nil
+        }
     }
 
     func preview(voice: CoachVoiceOption, onFinish: (() -> Void)? = nil) {
@@ -123,7 +188,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         speaking = true
         let generation = speakGeneration
 
-        Task { @MainActor in
+        synthesisTask = Task { @MainActor in
             guard !self.mustStaySilent else {
                 self.finishSpeaking()
                 return
@@ -163,7 +228,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         speaking = true
         let generation = speakGeneration
 
-        Task { @MainActor in
+        synthesisTask = Task { @MainActor in
             guard !self.mustStaySilent else {
                 self.finishSpeaking()
                 return
@@ -212,9 +277,9 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
             let player = try AVAudioPlayer(data: data)
             player.delegate = self
             player.enableRate = true
-            player.rate = 1.05
+            player.rate = CloudVoiceDeliverySettings.playbackRate
             // Peak playback; Fish prosody already adds ~+7 dB upstream.
-            let target: Float = 1.0
+            let target = CloudVoiceDeliverySettings.playbackVolume
             if fadeIn {
                 player.volume = 0.0
             } else {
@@ -234,6 +299,10 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
     }
 
     private func speakApple(_ spoken: String, persona: Persona, energetic: Bool, labelPrefix: String) {
+        if needsAudioEngineRecovery {
+            booth.recover()
+            needsAudioEngineRecovery = false
+        }
         energeticDelivery = energetic
         _ = labelPrefix
         booth.apply(BoothPreset.preset(for: persona.id))
@@ -245,6 +314,8 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
 
     func stop() {
         speakGeneration &+= 1
+        synthesisTask?.cancel()
+        synthesisTask = nil
         pendingChunks.removeAll()
         awaitingBuffers = false
         synth.stopSpeaking(at: .immediate)
@@ -263,6 +334,13 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         stop()
         deactivateSession()
         finish?()
+    }
+
+    private func cancelCloudWork() {
+        synthesisTask?.cancel()
+        synthesisTask = nil
+        prefetchTasks.values.forEach { $0.cancel() }
+        prefetchTasks.removeAll()
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -466,7 +544,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
 
     private func activateSession(duckOthers: Bool = true) {
         #if os(iOS)
-        if callInterrupted { return }
+        if interruptionPhase == .interrupted { return }
         // Cancel any pending soft-deactivate from a prior silenceNow / finish.
         deactivateGeneration &+= 1
         let session = AVAudioSession.sharedInstance()
@@ -477,7 +555,9 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
                 : [.mixWithOthers]
             try session.setCategory(.playback, mode: .spokenAudio, options: opts)
             try session.setActive(true, options: [])
-        } catch {}
+        } catch {
+            Log.engine.error("Audio session activation failed: \(error.localizedDescription, privacy: .public)")
+        }
         #endif
     }
 
@@ -489,7 +569,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         let token = deactivateGeneration
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(120))
-            guard self.deactivateGeneration == token, !self.callInterrupted, !self.speaking else { return }
+            guard self.deactivateGeneration == token, self.interruptionPhase == .ready, !self.speaking else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         #endif
@@ -593,6 +673,17 @@ final class VoiceBooth {
         queued = 0
         player.stop()
         if engine.isRunning { engine.pause() }
+    }
+
+    /// Calls and route changes can invalidate the engine's render format. Reset
+    /// the graph so the next buffer is wired against the current output route.
+    func recover() {
+        stop()
+        if engine.isRunning { engine.stop() }
+        // Mark the graph stale. The next real speech buffer supplies the valid
+        // post-call hardware format and `wire(_:)` rebuilds every connection.
+        // Preparing here is unsafe because no post-call buffer format exists yet.
+        wiredFormat = nil
     }
 
     private func fireIfDrained() {

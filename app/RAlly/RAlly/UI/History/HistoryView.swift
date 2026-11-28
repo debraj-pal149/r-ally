@@ -45,7 +45,7 @@ struct HistoryView: View {
                                             .foregroundStyle(Theme.textMuted)
                                     }
                                     .padding(16)
-                                    .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .rallyRowFill(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Theme.textPrimary)

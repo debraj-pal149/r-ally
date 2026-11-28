@@ -5,6 +5,7 @@ struct SignInButtons: View {
     var busy: Bool
     var onGoogle: () -> Void
     var onApple: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 12) {
@@ -15,9 +16,12 @@ struct SignInButtons: View {
                         .font(Theme.font(size: 15, weight: .bold))
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)
-                // Apple HIG black style — fixed contrast in light and dark.
-                .foregroundStyle(.white)
-                .background(Color.black, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                // Dark screens: white pill + black label. Light: classic black pill.
+                .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                .background(
+                    (colorScheme == .dark ? Color.white : Color.black),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
             }
             .buttonStyle(.plain)
             .disabled(busy)

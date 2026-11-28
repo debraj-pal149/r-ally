@@ -6,17 +6,21 @@
   <meta name="theme-color" content="#f6f2f0">
   <meta name="description" content="R·ALLY privacy policy.">
   <title>Privacy Policy | R·ALLY</title>
-  <link rel="icon" href="assets/app-icon.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20261105b">
-  <script src="script.js?v=20261105b" defer></script>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800;900&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=20261125a">
+  <script src="analytics-config.js"></script>
+  <script src="https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js" defer></script>
+  <script src="analytics.js?v=20261125a" defer></script>
+  <script src="script.js?v=20261106a" defer></script>
 </head>
 <body class="legal-page">
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
-    <a class="brand" href="index.html" aria-label="Rally home"><img src="assets/rally-symbol.png" alt=""><span>R · A L L Y</span></a>
+    <a class="brand" href="index.html" aria-label="Rally home"><img src="assets/rally-wordmark-runner-r.png" alt="R·ALLY"></a>
     <nav aria-label="Main navigation"><a href="index.html#how">How it works</a><a href="index.html#coaches">Coaches</a><a href="privacy.html">Privacy</a></nav>
     <a class="nav-download" href="index.html#download">Get the app</a>
   </header>
@@ -24,8 +28,8 @@
   <main class="legal" id="main">
     <p class="eyebrow">Legal, in plain English</p>
     <h1>Privacy policy</h1>
-    <p class="effective">Effective 1 November 2026</p>
-    <p class="plain-summary">The short version: your run data is used to run the app. We do not sell it. You can use R·ALLY without an account, or sign in with Google or Apple to sync your profile and run history. You can turn off product analytics. You choose whether R·ALLY can use location, motion, Apple Health or Strava.</p>
+    <p class="effective">Last updated 6 November 2026</p>
+    <p class="plain-summary">The short version: your run data is used to run the app. We do not sell it. You can use R·ALLY without an account, or sign in with Google or Apple to sync your profile and run history. The app sends product analytics to Mixpanel so we can see what works. You choose whether R·ALLY can use location, motion, Apple Health or Strava.</p>
 
     <h2>1. Who this covers</h2>
     <p>This policy explains how R·ALLY handles information in the R·ALLY app and on <a href="https://runwithrally.app">runwithrally.app</a>. R·ALLY is developed and provided by Aagen Tech Private Limited. In this policy, “R·ALLY”, “we”, “us” and “our” mean Aagen Tech Private Limited.</p>
@@ -36,7 +40,7 @@
     <h3>Details you add</h3>
     <p>You may add a name, age, weight, runner level, coach choice and run goal. An account is optional. If you sign in with Google or Apple, we store your profile and run history under your Firebase account so it can sync across your devices. Synced profile fields can include name, age, weight, coach and settings, plus the email or provider identity Apple or Google share with the app. Synced run history includes distance, time, pace, elevation, coach moments, personal bests and similar stats — not the precise GPS track.</p>
     <h3>App analytics</h3>
-    <p>We use Mixpanel to understand whether the app works. While analytics is on, events can include a random install ID, or — when you are signed in — your account ID so the same person is not counted twice across devices. Analytics can also include app version, general settings, completed runs and actions such as pausing, sharing or connecting Strava. We do not send your precise route, name or Apple Health records to Mixpanel. You can turn analytics off in Corner at any time.</p>
+    <p>The app sends product analytics to Mixpanel so we can understand whether R·ALLY works and which parts people use. Events can include a random install ID, or — when you are signed in — your account ID so the same person is not counted twice across devices. Analytics can also include app version, general settings, completed runs and actions such as pausing, sharing or connecting Strava. We do not send your precise route, name or Apple Health records to Mixpanel.</p>
     <h3>Coach voice and run report</h3>
     <p>R·ALLY may send a short coach line to a voice provider so it can create audio. It may send basic run facts, such as distance, time and number of rallies, to a text provider to create your run report. We do not need to send your precise route or Apple Health records for this.</p>
     <h3>Website data</h3>
@@ -53,14 +57,14 @@
     </ul>
 
     <h2>4. Your choices</h2>
-    <p>You control Location, Motion &amp; Fitness, Bluetooth and Health permissions in your device settings. You can disconnect Strava in R·ALLY. You can use core parts of the app without connecting Apple Health or Strava, although location and motion are needed to measure an outdoor run.</p>
-    <p>You can turn product analytics off in Corner → Data. Signing out can keep or remove the local copy on that phone. Deleting your profile removes the cloud account and synced data; the copy on the phone stays until you remove it or delete the app. Apple Health and Strava keep data already saved to them under their own settings and policies.</p>
+    <p>You control Location, Motion &amp; Fitness, Bluetooth, Health and notification permissions in your device settings. You can disconnect Strava in R·ALLY. You can use core parts of the app without connecting Apple Health or Strava, although location and motion are needed to measure an outdoor run. You can use R·ALLY as a guest without signing in.</p>
+    <p>Signing out can keep or remove the local copy on that phone. Deleting your profile removes the cloud account and synced data; the copy on the phone stays until you remove it or delete the app. You can export history from the app. To ask us to delete analytics or other personal information tied to a signed-in account, email <a href="mailto:debraj@theminarnet.com">debraj@theminarnet.com</a>. Apple Health and Strava keep data already saved to them under their own settings and policies.</p>
 
     <h2>5. When data leaves your device</h2>
     <p>Most run processing happens on your device. We may share only what is needed with service providers that help deliver the app:</p>
     <ul>
       <li><strong>Google Firebase</strong> for optional sign-in and sync of profile and run history (without precise GPS tracks).</li>
-      <li><strong>Mixpanel</strong> for product analytics, unless you opt out.</li>
+      <li><strong>Mixpanel</strong> for product analytics.</li>
       <li><strong>Voice providers</strong>, such as Fish Audio or ElevenLabs, to create spoken coach audio.</li>
       <li><strong>Anthropic</strong> to create coach text or a run report when that feature is available.</li>
       <li><strong>Apple Health</strong> and <strong>Strava</strong> when you choose to connect or save a run.</li>
@@ -94,7 +98,7 @@
   </main>
 
   <footer>
-    <a class="brand" href="index.html"><img src="assets/rally-symbol.png" alt=""><span>R · A L L Y</span></a>
+    <a class="brand" href="index.html" aria-label="Rally home"><img src="assets/rally-wordmark-runner-r.png" alt="R·ALLY"></a>
     <p>Run with someone in your corner.</p>
     <div><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="mailto:debraj@theminarnet.com">Support</a></div>
     <small>© <span id="year"></span> Aagen Tech Private Limited. Apple and App Store are trademarks of Apple Inc.</small>

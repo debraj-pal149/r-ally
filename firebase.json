@@ -17,6 +17,9 @@
   ],
   "hosting": {
     "public": "website",
+    "predeploy": [
+      "bash scripts/gen-web-analytics-config.sh production"
+    ],
     "ignore": [
       "firebase.json",
       "**/.*",

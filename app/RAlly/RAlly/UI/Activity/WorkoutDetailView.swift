@@ -19,23 +19,17 @@ struct WorkoutDetailView: View {
                         sessionPBSection
                     }
 
-                    // Coach's Field Report Card (if generated)
-                    if let headline = session.reportHeadline,
-                       let debrief = session.reportDebrief,
-                       let quote = session.reportQuote,
-                       let grade = session.reportGrade {
-                        let persona = Persona.all.first(where: { $0.id.rawValue == session.personaRaw }) ?? Persona.named(.sarge)
-                        let report = CoachFieldReport(
-                            headline: headline,
-                            debrief: debrief,
-                            turningPointText: debrief,
-                            athleteGrade: grade,
-                            coachQuote: quote
-                        )
+                    // Every saved run can recreate and share the same branded story card.
+                    VStack(alignment: .leading, spacing: 12) {
                         CoachReportShareCard(
                             record: session,
-                            report: report,
-                            persona: persona
+                            report: session.shareReport,
+                            persona: session.sharePersona
+                        )
+                        CoachShareControls(
+                            record: session,
+                            report: session.shareReport,
+                            persona: session.sharePersona
                         )
                     }
 
@@ -101,7 +95,7 @@ struct WorkoutDetailView: View {
             }
         }
         .padding(18)
-        .rallyGlass(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func metricCell(label: String, value: String) -> some View {
@@ -140,6 +134,6 @@ struct WorkoutDetailView: View {
             }
         }
         .padding(14)
-        .rallyGlass(.tinted, in: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: Theme.accent)
+        .rallyRowFill(in: RoundedRectangle(cornerRadius: 14, style: .continuous), accent: Theme.accent)
     }
 }

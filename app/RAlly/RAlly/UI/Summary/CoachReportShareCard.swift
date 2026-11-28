@@ -6,93 +6,46 @@ struct CoachReportShareCard: View {
     var persona: Persona
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Header with Persona Brand
+        VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("R·ALLY COACH DEBRIEF")
+                    RallyBrandMark(height: 18)
+                    Text("YOUR SHARE STORY")
                         .font(Theme.label(10, .bold))
                         .tracking(2.0)
                         .foregroundStyle(Theme.emberSoft)
-                    Text(persona.name.uppercased())
-                        .font(Theme.headline(16, .bold))
-                        .foregroundStyle(Theme.textPrimary)
                 }
                 Spacer()
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Theme.surfaceRaised)
-                        .frame(width: 44, height: 44)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.hairline, lineWidth: 1))
-                    Text(report.athleteGrade)
-                        .font(Theme.headline(18, .bold))
-                        .foregroundStyle(Theme.pulse)
-                }
+                Image(systemName: "rectangle.portrait.and.arrow.right")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Theme.ember)
             }
 
             Divider().overlay(Theme.hairline)
 
-            // Primary Metrics Grid
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("DISTANCE")
-                        .font(Theme.label(9))
-                        .foregroundStyle(Theme.textMuted)
-                    Text(Formatters.km(record.distanceM))
-                        .font(Theme.display(24))
-                        .foregroundStyle(Theme.textPrimary)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("TIME")
-                        .font(Theme.label(9))
-                        .foregroundStyle(Theme.textMuted)
-                    Text(Formatters.clock(record.durationSec))
-                        .font(Theme.display(24))
-                        .foregroundStyle(Theme.textPrimary)
-                }
-                if let hr = record.avgHR {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("AVG HR")
-                            .font(Theme.label(9))
-                            .foregroundStyle(Theme.textMuted)
-                        Text("\(Int(hr)) bpm")
-                            .font(Theme.display(24))
-                            .foregroundStyle(Theme.textPrimary)
-                    }
-                }
+            Text(Formatters.km(record.distanceM))
+                .font(Theme.display(46))
+                .foregroundStyle(Theme.textPrimary)
+                .minimumScaleFactor(0.8)
+                .lineLimit(1)
+
+            HStack(spacing: 24) {
+                previewMetric("TIME", Formatters.clock(record.durationSec))
+                previewMetric("AVG PACE", paceText)
             }
 
-            // Headline & Debrief
-            VStack(alignment: .leading, spacing: 6) {
-                Text(report.headline)
-                    .font(Theme.headline(14, .bold))
-                    .foregroundStyle(Theme.emberSoft)
-                Text(report.debrief)
-                    .font(Theme.body(13))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineSpacing(2)
-            }
+            Text(report.headline.uppercased())
+                .font(Theme.headline(17, .bold))
+                .foregroundStyle(Theme.emberSoft)
+                .lineLimit(2)
 
-            // Coach Quote Callout
-            HStack(spacing: 10) {
-                Rectangle()
-                    .fill(Theme.ember)
-                    .frame(width: 3)
-                Text("\"\(report.coachQuote)\"")
-                    .font(Theme.body(12, .medium))
-                    .italic()
-                    .foregroundStyle(Theme.textPrimary)
-            }
-            .padding(.vertical, 4)
-
-            // Footer
             HStack {
-                Text("RUN WITH R·ALLY")
+                Text("COACHED BY \(persona.name.uppercased())")
                     .font(Theme.label(9, .bold))
                     .tracking(1.5)
                     .foregroundStyle(Theme.textMuted)
                 Spacer()
-                Text(Date().formatted(date: .abbreviated, time: .omitted))
+                Text("4K STORY + CAPTION")
                     .font(Theme.label(9))
                     .foregroundStyle(Theme.textMuted)
             }
@@ -109,5 +62,17 @@ struct CoachReportShareCard: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Theme.hairline, lineWidth: 1)
         )
+    }
+
+    private var paceText: String {
+        record.distanceM > 0 ? Formatters.pace(record.durationSec / (record.distanceM / 1_000)) : "—"
+    }
+
+    private func previewMetric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(Theme.label(9)).foregroundStyle(Theme.textMuted)
+            Text(value).font(Theme.display(22)).foregroundStyle(Theme.textPrimary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
