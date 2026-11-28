@@ -1,0 +1,54 @@
+name: ML pricing monitor
+
+on:
+  schedule:
+    - cron: "30 3 * * 1" # Monday 09:00 Asia/Kolkata
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ml-pricing-monitor
+  cancel-in-progress: false
+
+jobs:
+  verify-pricing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Test provider-specific extraction
+        run: node scripts/test-pricing-monitor.mjs
+      - name: Fetch and compare official pricing
+        id: pricing
+        continue-on-error: true
+        run: node scripts/check-pricing-monitor.mjs --output pricing-monitor-report.json --summary pricing-monitor-summary.md
+      - name: Preserve immutable evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ml-pricing-check-${{ github.run_id }}
+          path: |
+            pricing-monitor-report.json
+            pricing-monitor-summary.md
+          if-no-files-found: error
+          retention-days: 90
+      - name: Open or update manual-review issue
+        if: steps.pricing.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          issue_number="$(gh issue list --state open --search 'ML pricing review required in:title' --json number --jq '.[0].number // empty')"
+          if [ -n "$issue_number" ]; then
+            gh issue comment "$issue_number" --body-file pricing-monitor-summary.md
+          else
+            gh issue create --title "ML pricing review required" --body-file pricing-monitor-summary.md
+          fi
+      - name: Fail after recording the alert
+        if: steps.pricing.outcome == 'failure'
+        run: exit 1

@@ -1,0 +1,56 @@
+name: Monthly ML cost reconciliation
+
+on:
+  schedule:
+    - cron: "30 3 2 * *" # Second day, 09:00 Asia/Kolkata
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "Month to reconcile (YYYY-MM); blank means previous UTC month"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: monthly-ml-cost-reconciliation
+  cancel-in-progress: false
+
+jobs:
+  create-reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Create reconciliation package
+        env:
+          REQUESTED_MONTH: ${{ inputs.month }}
+        run: |
+          if [ -n "$REQUESTED_MONTH" ]; then
+            node scripts/create-monthly-ml-reconciliation.mjs --month "$REQUESTED_MONTH" --output-dir ml-cost-reconciliation
+          else
+            node scripts/create-monthly-ml-reconciliation.mjs --output-dir ml-cost-reconciliation
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monthly-ml-cost-reconciliation-${{ github.run_id }}
+          path: ml-cost-reconciliation/
+          if-no-files-found: error
+          retention-days: 365
+      - name: Open invoice-review issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          report="$(find ml-cost-reconciliation -maxdepth 1 -name '*.md' -print -quit)"
+          month="$(basename "$report" .md)"
+          existing="$(gh issue list --state open --search "ML cost reconciliation ${month} in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$report"
+          else
+            gh issue create --title "ML cost reconciliation ${month}" --body-file "$report"
+          fi

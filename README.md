@@ -97,6 +97,11 @@ TypeScript Node + React dashboard in `simulator/`.
 
 Firebase provides optional authentication and owner-scoped Firestore sync. A Cloud Function performs Strava OAuth token exchange/refresh so the Strava client secret never ships in the app. The workout engine and local history do not require an account or backend connection.
 
+Completed-run ML costs are sent to environment-specific Mixpanel projects.
+Weekly pricing drift checks and monthly invoice-reconciliation packages run on
+GitHub Actions, so those scheduled operations do not require Firebase's Blaze
+plan. See `docs/ML_COST_OPERATIONS.md` for the approval and audit workflow.
+
 ### Artifact D — website
 
 `website/` is the static marketing, privacy, and terms site, deployed with Firebase Hosting. App Store listing and privacy-source documents live in `docs/`.
