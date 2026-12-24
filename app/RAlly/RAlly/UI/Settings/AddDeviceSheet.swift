@@ -21,8 +21,10 @@ struct AddDeviceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @StateObject private var cloudService = WearableCloudService.shared
+    @StateObject private var appleWatch = AppleWatchConnectionManager.shared
 
     @State private var selectedDeviceForPairing: IntegrableDevice?
+    @State private var showAppleWatchSetup = false
     @State private var connectingDeviceId: String?
     @State private var statusToast: String?
 
@@ -30,9 +32,9 @@ struct AddDeviceSheet: View {
         IntegrableDevice(
             id: "apple_watch",
             name: "Apple Watch",
-            subtitle: "Live heart rate, running power & stride analytics",
+            subtitle: "Live heart rate, pace, distance, cadence & elevation",
             systemIcon: "applewatch.radiowaves.left.and.right",
-            brandColor: Color(red: 0.15, green: 0.15, blue: 0.17),
+            brandColor: Theme.textPrimary,
             protocolType: "WatchOS / HealthKit",
             type: .healthKitWatch
         ),
@@ -158,8 +160,12 @@ struct AddDeviceSheet: View {
         .sheet(item: $selectedDeviceForPairing) { device in
             bleScanSheet(device)
         }
+        .sheet(isPresented: $showAppleWatchSetup) {
+            AppleWatchSetupSheet()
+        }
         .onAppear {
             model.universalBle.startScanning()
+            appleWatch.refresh()
         }
     }
 
@@ -238,7 +244,7 @@ struct AddDeviceSheet: View {
     private func checkIsConnected(_ device: IntegrableDevice) -> Bool {
         switch device.type {
         case .healthKitWatch:
-            return model.healthAuthorized
+            return appleWatch.isEnabled && appleWatch.isInstalled
         case .ble:
             return model.universalBle.connectedDeviceNames.contains { $0.localizedCaseInsensitiveContains(device.name.components(separatedBy: " ")[0]) }
         case .cloud(let provider):
@@ -249,12 +255,7 @@ struct AddDeviceSheet: View {
     private func handleConnect(_ device: IntegrableDevice) {
         switch device.type {
         case .healthKitWatch:
-            Task {
-                let granted = await model.authorizeHealth()
-                if granted {
-                    statusToast = "Apple Watch & HealthKit Connected"
-                }
-            }
+            showAppleWatchSetup = true
         case .ble:
             selectedDeviceForPairing = device
             model.universalBle.startScanning()
@@ -333,5 +334,193 @@ struct AddDeviceSheet: View {
             .padding(20)
         }
         .presentationDetents([.medium])
+    }
+}
+
+struct AppleWatchSetupSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var appleWatch = AppleWatchConnectionManager.shared
+    @State private var authorizing = false
+
+    var body: some View {
+        ZStack {
+            Atmosphere(intensity: 0.45)
+            VStack(alignment: .leading, spacing: 22) {
+                header
+                content
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 34)
+            .padding(.bottom, 22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .presentationDetents([.height(sheetHeight)])
+        .presentationDragIndicator(.visible)
+        .onAppear { appleWatch.refresh() }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "applewatch.radiowaves.left.and.right")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Theme.ember)
+                .frame(width: 40, height: 40)
+                .background(Theme.ember.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("APPLE WATCH")
+                    .font(Theme.label(11, .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(Theme.textMuted)
+                Text(title)
+                    .font(Theme.font(size: 26, weight: .black))
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.surfaceRaised.opacity(0.8), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+        }
+    }
+
+    private var title: String {
+        switch appleWatch.availability {
+        case .installRequired: "Install R·ALLY on your Watch"
+        case .ready where appleWatch.isEnabled: "Connected for runs"
+        case .ready: "Ready to turn on"
+        case .noPairedWatch: "No Watch paired"
+        case .checking: "Checking your Watch"
+        case .unavailable: "Unavailable on this iPhone"
+        }
+    }
+
+    private var sheetHeight: CGFloat {
+        switch appleWatch.availability {
+        case .installRequired: 564
+        case .ready: 344
+        case .checking: 284
+        case .noPairedWatch, .unavailable: 318
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch appleWatch.availability {
+        case .checking:
+            statusCard("Looking for a paired Apple Watch.")
+        case .noPairedWatch:
+            VStack(alignment: .leading, spacing: 18) {
+                explanation("Pair an Apple Watch in the Watch app on this iPhone. R·ALLY will detect it when you return.")
+                checkAgainButton
+            }
+        case .installRequired:
+            VStack(alignment: .leading, spacing: 18) {
+                explanation("R·ALLY needs its Apple Watch companion to collect live heart rate, pace, distance, cadence and elevation.")
+                instructionList
+                checkAgainButton
+            }
+        case .ready:
+            VStack(alignment: .leading, spacing: 18) {
+                explanation(appleWatch.isEnabled
+                    ? "R·ALLY will start a workout on your Watch and use its live measurements for runs."
+                    : "The R·ALLY companion is installed. Turn it on as a live run source.")
+                Button {
+                    if appleWatch.isEnabled {
+                        appleWatch.disable()
+                    } else {
+                        authorizing = true
+                        Task {
+                            let granted = await model.authorizeHealth()
+                            authorizing = false
+                            if granted {
+                                appleWatch.enable()
+                                Haptics.success()
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if authorizing { ProgressView().tint(Theme.onAccent) }
+                        Text(appleWatch.isEnabled ? "Use iPhone instead" : "Use Apple Watch for runs")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(RallyButtonStyle())
+                .disabled(authorizing)
+            }
+        case .unavailable:
+            explanation("Apple Watch connection is not available on this iPhone.")
+        }
+    }
+
+    private var instructionList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            instruction(1, "Open the Watch app on this iPhone.")
+            instruction(2, "Tap My Watch, then Apps.")
+            instruction(3, "Scroll to Available Apps.")
+            instruction(4, "Find R·ALLY and tap Install.")
+            instruction(5, "Return here and tap Check Again.")
+        }
+        .padding(16)
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+    }
+
+    private func instruction(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("\(number)")
+                .font(Theme.label(11, .bold))
+                .foregroundStyle(Theme.onAccent)
+                .frame(width: 24, height: 24)
+                .background(Theme.ember)
+                .clipShape(Circle())
+            Text(text)
+                .font(Theme.body(14))
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var checkAgainButton: some View {
+        Button {
+            Haptics.tap()
+            appleWatch.refresh()
+        } label: {
+            Text("Check Again").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(RallyButtonStyle())
+    }
+
+    private func explanation(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.body(15))
+            .foregroundStyle(Theme.textSecondary)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func statusCard(_ text: String) -> some View {
+        HStack(spacing: 12) {
+            ProgressView().tint(Theme.ember)
+            Text(text)
+                .font(Theme.body(15))
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }

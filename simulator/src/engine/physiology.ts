@@ -176,11 +176,22 @@ export function tickPhysiology(state: PhysioState, ctx: TickContext): TickResult
           (1 - PHYSIO.runCadenceFatigue * state.fatigue) +
         gaussian(rng, 0, cadNoise);
       state.distanceM += speed * dt;
+      const routeProgress = state.distanceM / 1000;
+      const gradePercent = 1.2 * Math.sin(routeProgress * Math.PI * 2);
+      const altitudeM = 18 + 2.0 * Math.sin(routeProgress * Math.PI * 2);
+      // A deterministic, gently curving 1 km route near Apple Park. These are
+      // telemetry samples for Rally's normal MetricStore, not CoreLocation mocks.
+      const latitude = 37.3349 + (state.distanceM / 111_111) * 0.72;
+      const longitude = -122.0090 + (state.distanceM / 88_000) * 0.69;
       push("speedMps", speed);
       push("paceSecPerKm", pace);
       push("cadenceSpm", clamp(cadence, 80, 220));
       push("distanceM", state.distanceM);
       push("motionIntensityG", 0.2 + 0.9 * eEff);
+      push("altitudeM", altitudeM);
+      push("gradePercent", gradePercent);
+      push("latitude", latitude);
+      push("longitude", longitude);
       break;
     }
     case "cycling": {

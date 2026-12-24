@@ -1,0 +1,33 @@
+#!/bin/sh
+
+set -eu
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+PROJECT_DIR="$REPO_ROOT/app/RAlly"
+
+# Prefer the stable simulator used by the local privacy suite. Override when
+# needed with RALLY_TEST_SIMULATOR_ID=<UDID> git push.
+SIMULATOR_ID="${RALLY_TEST_SIMULATOR_ID:-}"
+if [ -z "$SIMULATOR_ID" ]; then
+    SIMULATOR_ID="$(xcrun simctl list devices available | awk '/iPhone 16 Pro \(/ { gsub(/[()]/, "", $4); print $4; exit }')"
+fi
+if [ -z "$SIMULATOR_ID" ]; then
+    SIMULATOR_ID="$(xcrun simctl list devices available | awk '/iPhone 17 Pro \(/ { gsub(/[()]/, "", $4); print $4; exit }')"
+fi
+
+if [ -z "$SIMULATOR_ID" ]; then
+    echo "R·ALLY pre-push: no supported iPhone simulator is installed." >&2
+    echo "Install an iPhone 16 Pro or iPhone 17 Pro simulator, or set RALLY_TEST_SIMULATOR_ID." >&2
+    exit 1
+fi
+
+echo "R·ALLY pre-push: running the full test suite on simulator ${SIMULATOR_ID}..."
+
+cd "$PROJECT_DIR"
+xcodebuild test -quiet \
+    -project RAlly.xcodeproj \
+    -scheme RAlly \
+    -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+    -parallel-testing-enabled NO
+
+echo "R·ALLY pre-push: all tests passed. Continuing push."

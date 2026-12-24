@@ -16,5 +16,24 @@ service cloud.firestore {
         allow read, write: if isOwner(uid);
       }
     }
+
+    // Subscription state and free-run counters are written only by Admin SDK
+    // Cloud Functions. A signed-in user may inspect their own public status but
+    // can never grant themselves runs or Evolve access.
+    match /access/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+
+      match /{document=**} {
+        allow read, write: if false;
+      }
+    }
+
+    // The limit can be changed by a Firebase administrator without an app
+    // release. Clients may read it for copy/UI but server functions enforce it.
+    match /appConfig/freemium {
+      allow read: if signedIn();
+      allow write: if false;
+    }
   }
 }

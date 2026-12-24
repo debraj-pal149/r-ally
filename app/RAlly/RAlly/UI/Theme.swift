@@ -6,6 +6,8 @@ import UIKit
 // MARK: - Appearance
 
 enum AppearanceMode: String, CaseIterable, Identifiable {
+    static let defaultsKey = "ui.appearance"
+
     case system
     case light
     case dark
@@ -29,12 +31,12 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
         }
     }
 
-    static func load() -> AppearanceMode {
-        if let raw = UserDefaults.standard.string(forKey: "ui.appearance"),
+    static func load(defaults: UserDefaults = .standard) -> AppearanceMode {
+        if let raw = defaults.string(forKey: defaultsKey),
            let mode = AppearanceMode(rawValue: raw) {
             return mode
         }
-        return .system
+        return .dark
     }
 
     /// Force window trait refresh so Light/Dark switches immediately (not only after relaunch).
@@ -87,20 +89,31 @@ enum Theme {
     static let textSecondary = Color.rallyAdaptive(light: 0x454042, dark: 0xA8B0BA)
     static let textMuted = Color.rallyAdaptive(light: 0x6A6466, dark: 0x7E8792)
 
-    /// Stable crimson stage behind the white/silver production wordmark in both appearances.
-    static let brandMarkSurface = Color.rallyAdaptive(light: 0xC8102E, dark: 0x8B1A1A)
-    static let brandMarkShadow = Color.rallyAdaptive(light: 0x8B1A1A, dark: 0x000000, lightAlpha: 0.22, darkAlpha: 0.38)
+    // Evolve subscription surfaces. Paywall/onboarding code references these
+    // semantic tokens so both appearances remain centralized here.
+    static let evolveHighlight = Color.rallyAdaptive(light: 0xC8102E, dark: 0xE23A4C)
+    static let evolveSuccess = Color.rallyAdaptive(light: 0x167A4A, dark: 0x3EE08A)
+    static let evolvePlanSurface = Color.rallyAdaptive(light: 0xFFFFFF, dark: 0x221618, lightAlpha: 0.96, darkAlpha: 0.88)
+    static let evolvePlanSelected = Color.rallyAdaptive(light: 0xFFF0F2, dark: 0x35171D)
 
-    // Exported story artwork. These remain centralized even though story images
-    // have a fixed appearance independent of the device's current color scheme.
-    static let shareNightTop = Color(hex: 0x12070A)
-    static let shareNightBottom = Color(hex: 0x050405)
-    static let shareDayTop = Color(hex: 0xD61D37)
-    static let shareDayBottom = Color(hex: 0x760D20)
-    static let shareText = Color.white
-    static let shareTextSecondary = Color.white.opacity(0.68)
-    static let shareSurface = Color.white.opacity(0.10)
-    static let shareHairline = Color.white.opacity(0.20)
+    // Exported run-receipt artwork. These semantic tokens intentionally stay
+    // fixed so the generated bitmap matches its selected light/dark layout.
+    static let shareReceiptPaper = Color(hex: 0xF1EDE4)
+    static let shareReceiptInk = Color(hex: 0x1B1718)
+    static let shareReceiptRoutePanel = Color(hex: 0xDED7CD)
+    static let shareCrimson = Color(hex: 0xD20731)
+    static let shareRoutePink = Color(hex: 0xF2385A)
+    static let shareIntensityFast = Color(hex: 0x38D47A)
+    static let shareIntensitySteady = Color(hex: 0xF4C84A)
+    static let shareIntensityHard = Color(hex: 0xF2385A)
+    static let shareMapLightOverlay = Color(hex: 0xF1EDE4).opacity(0.20)
+    static let shareMapDarkOverlay = Color(hex: 0x070809).opacity(0.16)
+    static let shareDarkCanvas = Color(hex: 0x070809)
+    static let shareDarkCanvasWarm = Color(hex: 0x1B080C)
+    static let shareDarkText = Color(hex: 0xFFFDFC)
+    static let shareDarkMuted = Color(hex: 0xBDB5B7)
+    static let shareDarkHairline = Color.white.opacity(0.23)
+    static let shareGrain = Color.white.opacity(0.032)
 
     // Aliases
     static let background = bg
@@ -152,27 +165,30 @@ enum Theme {
     }
 }
 
-/// Canonical in-app rendering of the runner-R wordmark. Its semantic backdrop keeps
-/// the white/silver artwork legible in both light and dark appearances.
+/// Canonical in-app rendering of the transparent runner-R wordmark.
 struct RallyBrandMark: View {
+    @Environment(\.colorScheme) private var colorScheme
     var height: CGFloat = 24
-    var showsBackdrop = true
 
     var body: some View {
-        Image("RallyWordmark")
-            .resizable()
-            .scaledToFit()
-            .frame(height: height)
-            .padding(.horizontal, showsBackdrop ? height * 0.42 : 0)
-            .padding(.vertical, showsBackdrop ? height * 0.22 : 0)
-            .background {
-                if showsBackdrop {
-                    RoundedRectangle(cornerRadius: height * 0.28, style: .continuous)
-                        .fill(Theme.brandMarkSurface)
-                        .shadow(color: Theme.brandMarkShadow, radius: height * 0.28, y: height * 0.12)
-                }
-            }
-            .accessibilityLabel("R Ally")
+        mark
+            .accessibilityLabel("R·ALLY")
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        if colorScheme == .light {
+            Image("RallyWordmark")
+                .resizable()
+                .scaledToFit()
+                .frame(height: height)
+                .colorInvert()
+        } else {
+            Image("RallyWordmark")
+                .resizable()
+                .scaledToFit()
+                .frame(height: height)
+        }
     }
 }
 

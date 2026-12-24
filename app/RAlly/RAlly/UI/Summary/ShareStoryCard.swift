@@ -1,165 +1,362 @@
 import SwiftUI
 import MapKit
 import CoreLocation
+import CoreImage
 
 #if canImport(UIKit)
 import UIKit
 #endif
 
-enum ShareStoryTheme {
-    case day, night
+enum ShareStoryTheme: String {
+    case light, dark
 
-    static func forRun(startedAt: Date, calendar: Calendar = .current) -> Self {
-        (6..<18).contains(calendar.component(.hour, from: startedAt)) ? .day : .night
+    static func forColorScheme(_ colorScheme: ColorScheme) -> Self {
+        colorScheme == .dark ? .dark : .light
     }
 }
 
 enum ShareStoryCopy {
-    static func message(record: WorkoutSessionRecord, report: CoachFieldReport, persona: Persona) -> String {
-        let pace = record.distanceM > 0 ? Formatters.pace(record.durationSec / (record.distanceM / 1_000)) : "—"
+    static func message(
+        record: WorkoutSessionRecord,
+        report: CoachFieldReport,
+        persona: Persona,
+        unit: DistanceUnit = .detect()
+    ) -> String {
+        let distance = Formatters.distance(record.distanceM, unit: unit)
+        let unitDistanceM = unit == .mile ? 1_609.344 : 1_000
+        let pace = record.distanceM > 0
+            ? Formatters.pace(record.durationSec / (record.distanceM / unitDistanceM))
+            : "-"
         return """
-        \(Formatters.km(record.distanceM)) done with R·ALLY 🏃
-        \(Formatters.clock(record.durationSec)) · \(pace) /km
+        \(distance) \(unit.plural) ran with R·ALLY.
+        Time \(Formatters.clock(record.durationSec)) · Pace \(pace)/\(unit.shortLabel) · \(Int(record.activeEnergyKcal.rounded())) kcal
 
-        \(report.headline)
-        Coached by \(persona.name).
+        “\(report.coachQuote)”
+        \(persona.name), R·ALLY coach · Grade \(report.athleteGrade)
 
-        #RallyRun
+        The run is in the book. #RALLY
         """
     }
 }
 
-/// Focused 9:16 artwork containing only details readable at social-feed size.
 struct ShareStoryCard: View {
     let record: WorkoutSessionRecord
     let report: CoachFieldReport
     let persona: Persona
-    let mapImage: UIImage?
+    let theme: ShareStoryTheme
+    let mapArtwork: UIImage?
+    let locationLabel: String?
 
     private let size = CGSize(width: 1_080, height: 1_920)
-    private var theme: ShareStoryTheme { .forRun(startedAt: record.startedAt) }
     private var pace: String {
         record.distanceM > 0 ? Formatters.pace(record.durationSec / (record.distanceM / 1_000)) : "—"
     }
+    private var distanceParts: (whole: String, decimal: String) {
+        let pieces = Formatters.km(record.distanceM).split(separator: ".", maxSplits: 1).map(String.init)
+        return (pieces.first ?? "0", pieces.count > 1 ? ".\(pieces[1])" : "")
+    }
 
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: theme == .day
-                    ? [Theme.shareDayTop, Theme.shareDayBottom]
-                    : [Theme.shareNightTop, Theme.shareNightBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            decorativeRings
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                route.padding(.top, 72)
-                distance.padding(.top, 62)
-                metrics.padding(.top, 44)
-                Text(report.headline.uppercased())
-                    .font(.system(size: 42, weight: .black, design: .rounded))
-                    .tracking(-0.6)
-                    .foregroundStyle(Theme.shareText)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.76)
-                    .padding(.top, 54)
-                Spacer(minLength: 44)
-                footer
-            }
-            .padding(.horizontal, 72)
-            .padding(.top, 82)
-            .padding(.bottom, 68)
+        Group {
+            if theme == .light { lightReceipt } else { darkPoster }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, theme == .light ? .light : .dark)
     }
 
-    private var decorativeRings: some View {
+    private var lightReceipt: some View {
         ZStack {
-            Circle().stroke(Theme.shareHairline, lineWidth: 130)
-                .frame(width: 900, height: 900).offset(x: 610, y: -680)
-            Circle().stroke(Theme.shareHairline.opacity(0.35), lineWidth: 2)
-                .frame(width: 1_180, height: 1_180).offset(x: -720, y: 850)
+            Theme.shareReceiptInk
+            VStack(alignment: .leading, spacing: 0) {
+                lightHeader
+                Rectangle().fill(Theme.shareReceiptInk).frame(height: 7).padding(.top, 50)
+                Text(Formatters.km(record.distanceM))
+                    .font(.system(size: 202, weight: .black).width(.compressed))
+                    .tracking(-10).foregroundStyle(Theme.shareCrimson)
+                    .minimumScaleFactor(0.72).lineLimit(1).padding(.top, 76)
+                Text("KM / \(record.activity.title.uppercased())")
+                    .font(.system(size: 31, weight: .black).width(.condensed)).tracking(7)
+                    .foregroundStyle(Theme.shareReceiptInk)
+                DashedRule(color: Theme.shareReceiptInk).frame(height: 4).padding(.top, 74)
+                lightMetrics.padding(.top, 60)
+                routePanel.frame(height: 410).padding(.top, 36)
+                Text("“\(report.coachQuote)”")
+                    .font(.system(size: 49, weight: .black, design: .serif))
+                    .tracking(-1.4).foregroundStyle(Theme.shareReceiptInk)
+                    .lineLimit(3).minimumScaleFactor(0.66).padding(.top, 56)
+                Text("COACH: \(persona.name.uppercased())")
+                    .font(.system(size: 22, weight: .medium).width(.condensed)).tracking(6)
+                    .foregroundStyle(Theme.shareReceiptInk).padding(.top, 22)
+                Spacer(minLength: 24)
+                BarcodeFooter(color: Theme.shareReceiptInk).frame(height: 84)
+            }
+            .padding(.horizontal, 80).padding(.top, 82).padding(.bottom, 42)
+            .background(Theme.shareReceiptPaper)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous)).padding(7)
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center) {
-            RallyBrandMark(height: 52, showsBackdrop: false)
-            Spacer()
-            VStack(alignment: .trailing, spacing: 8) {
-                Text("RUN COMPLETE")
-                    .font(.system(size: 18, weight: .black, design: .rounded)).tracking(3.2)
+    private var lightHeader: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("R·ALLY").font(.system(size: 46, weight: .black).width(.expanded)).tracking(6)
                 Text(record.startedAt.formatted(date: .abbreviated, time: .shortened).uppercased())
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.shareTextSecondary)
+                    .font(.system(size: 20, weight: .bold).width(.condensed)).tracking(3)
             }
-        }
-        .foregroundStyle(Theme.shareText)
-    }
-
-    private var route: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 44, style: .continuous).fill(Theme.shareSurface)
-            if let mapImage {
-                Image(uiImage: mapImage).resizable().scaledToFill()
-            } else {
-                VStack(spacing: 22) {
-                    Image(systemName: "figure.run").font(.system(size: 96, weight: .bold))
-                    Text("MILES IN THE BOOK")
-                        .font(.system(size: 20, weight: .black, design: .rounded)).tracking(4)
-                }
-                .foregroundStyle(Theme.shareTextSecondary)
-            }
-        }
-        .frame(height: 590)
-        .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Theme.shareHairline, lineWidth: 2))
-    }
-
-    private var distance: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Formatters.km(record.distanceM))
-                .font(.system(size: 196, weight: .black, design: .rounded)).tracking(-12)
-                .minimumScaleFactor(0.66).lineLimit(1)
-            Text("KILOMETRES")
-                .font(.system(size: 22, weight: .black, design: .rounded)).tracking(6)
-                .foregroundStyle(Theme.shareTextSecondary)
-        }
-        .foregroundStyle(Theme.shareText)
-    }
-
-    private var metrics: some View {
-        HStack(spacing: 18) {
-            metric(Formatters.clock(record.durationSec), "TIME")
-            metric(pace, "AVG PACE / KM")
-        }
-    }
-
-    private func metric(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(value).font(.system(size: 50, weight: .black, design: .rounded))
-                .minimumScaleFactor(0.7).lineLimit(1)
-            Text(label).font(.system(size: 15, weight: .black, design: .rounded)).tracking(2.5)
-                .foregroundStyle(Theme.shareTextSecondary)
-        }
-        .padding(28)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.shareSurface, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(Theme.shareHairline, lineWidth: 2))
-        .foregroundStyle(Theme.shareText)
-    }
-
-    private var footer: some View {
-        HStack {
-            Text("COACHED BY \(persona.name.uppercased())")
+            .foregroundStyle(Theme.shareReceiptInk)
             Spacer()
-            Text("RUN WITH R·ALLY")
+            VStack(alignment: .leading, spacing: -2) {
+                Text("EARNED").font(.system(size: 28, weight: .black).width(.condensed)).tracking(2)
+                Text(CoachGrade.normalized(report.athleteGrade))
+                    .font(.system(size: 32, weight: .black).width(.condensed))
+            }
+            .foregroundStyle(Theme.shareCrimson)
+            .padding(.horizontal, 24).padding(.vertical, 18)
+            .overlay(Rectangle().stroke(Theme.shareCrimson, lineWidth: 7)).rotationEffect(.degrees(5))
         }
-        .font(.system(size: 16, weight: .black, design: .rounded)).tracking(2.2)
-        .foregroundStyle(Theme.shareTextSecondary)
+    }
+
+    private var lightMetrics: some View {
+        VStack(spacing: 26) {
+            receiptRow("ACTIVE TIME", Formatters.clock(record.durationSec))
+            receiptRow("AVG PACE", "\(pace) /KM")
+            receiptRow("ENERGY", "\(Int(record.activeEnergyKcal.rounded())) KCAL")
+            receiptRow("RALLIES ANSWERED", String(format: "%02d", record.rallyCount))
+        }
+    }
+
+    private func receiptRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).tracking(1.5)
+            Spacer()
+            Text(value).fontWeight(.black)
+        }
+        .font(.system(size: 29, weight: .medium, design: .monospaced).width(.condensed))
+        .foregroundStyle(Theme.shareReceiptInk)
+    }
+
+    private var routePanel: some View {
+        ZStack {
+            Theme.shareReceiptRoutePanel
+            if let mapArtwork {
+                Image(uiImage: mapArtwork).resizable().scaledToFill()
+                Theme.shareMapLightOverlay
+                if let locationLabel {
+                    Text(locationLabel.uppercased())
+                        .font(.system(size: 18, weight: .black).width(.condensed)).tracking(4)
+                        .foregroundStyle(Theme.shareReceiptInk.opacity(0.70))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(28)
+                }
+            } else {
+                ShareRouteShape(coordinates: record.routeCoordinates)
+                    .stroke(Theme.shareReceiptInk, style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                    .padding(.horizontal, 75).padding(.vertical, 74)
+            }
+        }
+    }
+
+    private var darkPoster: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Theme.shareDarkCanvas, Theme.shareDarkCanvas, Theme.shareDarkCanvasWarm],
+                startPoint: .top, endPoint: .bottomTrailing
+            )
+            ShareGrain()
+            Circle().stroke(Theme.shareCrimson.opacity(0.9), lineWidth: 205)
+                .frame(width: 1_000, height: 1_000).offset(x: 475, y: -520)
+            VStack(alignment: .leading, spacing: 0) {
+                darkHeader
+                darkRoute.frame(height: 430).padding(.top, 72)
+                darkDistance.padding(.top, 22)
+                Rectangle().fill(Theme.shareDarkHairline).frame(height: 2).padding(.top, 70)
+                darkMetrics.padding(.top, 56)
+                Text("“\(report.coachQuote)”")
+                    .font(.system(size: 49, weight: .black).width(.condensed))
+                    .tracking(-1).foregroundStyle(Theme.shareDarkText)
+                    .lineLimit(3).minimumScaleFactor(0.66).padding(.top, 76)
+                Text("COACH: \(persona.name.uppercased())")
+                    .font(.system(size: 20, weight: .black).width(.condensed)).tracking(5)
+                    .foregroundStyle(Theme.shareRoutePink).padding(.top, 24)
+                Spacer(minLength: 22)
+                HStack {
+                    Text("RUN WITH R·ALLY")
+                    Spacer()
+                    Text("R·ALLY")
+                }
+                .font(.system(size: 18, weight: .black).width(.condensed)).tracking(4)
+                .foregroundStyle(Theme.shareDarkMuted)
+            }
+            .padding(.horizontal, 80).padding(.top, 88).padding(.bottom, 68)
+        }
+    }
+
+    private var darkHeader: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("R·ALLY").font(.system(size: 47, weight: .black).width(.expanded)).tracking(6)
+                    .foregroundStyle(Theme.shareDarkText)
+                Text("RUN REPORT · \(record.startedAt.formatted(date: .abbreviated, time: .shortened).uppercased())")
+                    .font(.system(size: 20, weight: .black).width(.condensed)).tracking(5)
+                    .foregroundStyle(Theme.shareRoutePink).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer()
+            Text(CoachGrade.normalized(report.athleteGrade))
+                .font(.system(size: 52, weight: .black).width(.condensed)).foregroundStyle(Theme.shareDarkText)
+                .frame(width: 136, height: 136)
+                .overlay(Rectangle().stroke(Theme.shareDarkHairline, lineWidth: 4))
+        }
+    }
+
+    private var darkRoute: some View {
+        ZStack(alignment: .topLeading) {
+            if let mapArtwork {
+                Image(uiImage: mapArtwork)
+                    .resizable().scaledToFill()
+                    .opacity(0.94)
+                    .mask(
+                        RadialGradient(
+                            colors: [.white, .white.opacity(0.92), .clear],
+                            center: .center,
+                            startRadius: 95,
+                            endRadius: 520
+                        )
+                    )
+                Theme.shareMapDarkOverlay
+                    .mask(
+                        RadialGradient(
+                            colors: [.white.opacity(0.22), .clear],
+                            center: .center,
+                            startRadius: 80,
+                            endRadius: 500
+                        )
+                    )
+                if let locationLabel {
+                    Text(locationLabel.uppercased())
+                        .font(.system(size: 18, weight: .black).width(.condensed)).tracking(4)
+                        .foregroundStyle(Theme.shareDarkMuted)
+                        .padding(.leading, 18).padding(.top, 8)
+                }
+            } else {
+                ShareRouteShape(coordinates: record.routeCoordinates)
+                    .stroke(Theme.shareRoutePink, style: StrokeStyle(lineWidth: 22, lineCap: .round, lineJoin: .round))
+                    .shadow(color: Theme.shareCrimson.opacity(0.5), radius: 28)
+                    .padding(.horizontal, 65).padding(.vertical, 45)
+            }
+        }
+        .clipped()
+    }
+
+    private var darkDistance: some View {
+        VStack(alignment: .leading, spacing: -2) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(distanceParts.whole).foregroundStyle(Theme.shareDarkText)
+                Text(distanceParts.decimal).foregroundStyle(Theme.shareRoutePink)
+            }
+            .font(.system(size: 198, weight: .black).width(.compressed)).tracking(-10)
+            .lineLimit(1).minimumScaleFactor(0.68)
+            Text("KILOMETRES")
+                .font(.system(size: 24, weight: .black).width(.condensed)).tracking(7)
+                .foregroundStyle(Theme.shareDarkText)
+        }
+    }
+
+    private var darkMetrics: some View {
+        HStack(spacing: 26) {
+            darkMetric(Formatters.clock(record.durationSec), "TIME")
+            darkMetric(pace, "AVG PACE")
+            darkMetric("\(Int(record.activeEnergyKcal.rounded()))", "KCAL")
+        }
+    }
+
+    private func darkMetric(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Text(value).font(.system(size: 51, weight: .black).width(.condensed))
+                .lineLimit(1).minimumScaleFactor(0.68)
+            Text(label).font(.system(size: 18, weight: .medium).width(.condensed)).tracking(5)
+                .foregroundStyle(Theme.shareDarkMuted)
+        }
+        .foregroundStyle(Theme.shareDarkText).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ShareRouteShape: Shape {
+    let coordinates: [GPSBreadcrumb]
+
+    func path(in rect: CGRect) -> Path {
+        let points = normalizedPoints(in: rect)
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        for index in 1..<points.count {
+            let previous = points[index - 1]
+            let current = points[index]
+            let midpoint = CGPoint(x: (previous.x + current.x) / 2, y: (previous.y + current.y) / 2)
+            path.addQuadCurve(to: midpoint, control: previous)
+            if index == points.count - 1 { path.addQuadCurve(to: current, control: current) }
+        }
+        return path
+    }
+
+    private func normalizedPoints(in rect: CGRect) -> [CGPoint] {
+        guard coordinates.count >= 2 else {
+            return [
+                CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.78),
+                CGPoint(x: rect.minX + rect.width * 0.22, y: rect.minY + rect.height * 0.44),
+                CGPoint(x: rect.minX + rect.width * 0.48, y: rect.minY + rect.height * 0.36),
+                CGPoint(x: rect.minX + rect.width * 0.70, y: rect.minY + rect.height * 0.62),
+                CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.42),
+            ]
+        }
+        let stride = max(1, coordinates.count / 80)
+        let sampled = coordinates.enumerated().filter { $0.offset % stride == 0 }.map(\.element)
+        let minLat = sampled.map(\.latitude).min() ?? 0
+        let maxLat = sampled.map(\.latitude).max() ?? 1
+        let minLon = sampled.map(\.longitude).min() ?? 0
+        let maxLon = sampled.map(\.longitude).max() ?? 1
+        let latSpan = max(maxLat - minLat, 0.000_001)
+        let lonSpan = max(maxLon - minLon, 0.000_001)
+        return sampled.map {
+            CGPoint(
+                x: rect.minX + (($0.longitude - minLon) / lonSpan) * rect.width,
+                y: rect.maxY - (($0.latitude - minLat) / latSpan) * rect.height
+            )
+        }
+    }
+}
+
+private struct DashedRule: View {
+    let color: Color
+    var body: some View {
+        Rectangle().stroke(style: StrokeStyle(lineWidth: 4, dash: [18, 14])).foregroundStyle(color)
+    }
+}
+
+private struct BarcodeFooter: View {
+    let color: Color
+    var body: some View {
+        Canvas { context, size in
+            for index in 0..<58 {
+                let x = CGFloat(index) * size.width / 58
+                let width: CGFloat = index.isMultiple(of: 5) ? 7 : (index.isMultiple(of: 2) ? 4 : 2)
+                let height = size.height * (index.isMultiple(of: 3) ? 1 : 0.72)
+                context.fill(Path(CGRect(x: x, y: 0, width: width, height: height)), with: .color(color))
+            }
+        }
+    }
+}
+
+private struct ShareGrain: View {
+    var body: some View {
+        Canvas { context, size in
+            for index in 0..<420 {
+                let x = CGFloat((index * 71) % 421) / 421 * size.width
+                let y = CGFloat((index * 137) % 419) / 419 * size.height
+                let d = CGFloat(2 + (index % 4))
+                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)), with: .color(Theme.shareGrain))
+            }
+        }
     }
 }
 
@@ -171,65 +368,180 @@ enum ShareStoryRenderer {
     }
 
     @MainActor
-    static func renderImage(record: WorkoutSessionRecord, report: CoachFieldReport, persona: Persona) async -> UIImage? {
-        let theme = ShareStoryTheme.forRun(startedAt: record.startedAt)
-        let map = await snapshotMap(coordinates: record.routeCoordinates, size: CGSize(width: 936, height: 590), theme: theme)
-        let renderer = ImageRenderer(content: ShareStoryCard(record: record, report: report, persona: persona, mapImage: map))
+    static func renderImage(
+        record: WorkoutSessionRecord,
+        report: CoachFieldReport,
+        persona: Persona,
+        theme: ShareStoryTheme
+    ) async -> UIImage? {
+        let coordinates = record.routeCoordinates
+        async let mapArtworkTask = ShareMapArtworkRenderer.render(
+            coordinates: coordinates,
+            size: CGSize(width: 920, height: 430),
+            theme: theme
+        )
+        async let locationLabelTask = ShareMapArtworkRenderer.broadLocationLabel(
+            coordinates: coordinates
+        )
+        let (mapArtwork, locationLabel) = await (mapArtworkTask, locationLabelTask)
+        let renderer = ImageRenderer(
+            content: ShareStoryCard(
+                record: record,
+                report: report,
+                persona: persona,
+                theme: theme,
+                mapArtwork: mapArtwork,
+                locationLabel: locationLabel
+            )
+        )
         renderer.scale = outputScale
-        #if os(iOS)
         renderer.proposedSize = ProposedViewSize(logicalSize)
-        #endif
+        renderer.isOpaque = true
         return renderer.uiImage
     }
+}
 
-    private static func snapshotMap(coordinates: [GPSBreadcrumb], size: CGSize, theme: ShareStoryTheme) async -> UIImage? {
+private enum ShareMapArtworkRenderer {
+    static func render(
+        coordinates: [GPSBreadcrumb],
+        size: CGSize,
+        theme: ShareStoryTheme
+    ) async -> UIImage? {
         guard coordinates.count >= 2 else { return nil }
-        let coordinates = coordinates.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-        var rect = MKMapRect.null
-        for coordinate in coordinates {
-            let point = MKMapPoint(coordinate)
-            rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+        let route = coordinates.map {
+            CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
         }
-        rect = rect.insetBy(dx: -rect.size.width * 0.18, dy: -rect.size.height * 0.18)
+        var mapRect = MKMapRect.null
+        route.forEach {
+            let point = MKMapPoint($0)
+            mapRect = mapRect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+        }
+        let minimumSpan = 900.0
+        if mapRect.width < minimumSpan {
+            mapRect = mapRect.insetBy(dx: -(minimumSpan - mapRect.width) / 2, dy: 0)
+        }
+        if mapRect.height < minimumSpan {
+            mapRect = mapRect.insetBy(dx: 0, dy: -(minimumSpan - mapRect.height) / 2)
+        }
+        mapRect = mapRect.insetBy(dx: -mapRect.width * 0.18, dy: -mapRect.height * 0.24)
+
         let options = MKMapSnapshotter.Options()
-        options.mapRect = rect
+        options.mapRect = mapRect
         options.size = size
-        options.scale = outputScale
+        options.scale = ShareStoryRenderer.outputScale
+        options.mapType = .mutedStandard
         options.showsBuildings = false
-        #if os(iOS)
-        options.traitCollection = UITraitCollection(userInterfaceStyle: theme == .day ? .light : .dark)
-        #endif
+        options.pointOfInterestFilter = .excludingAll
+        options.traitCollection = UITraitCollection(userInterfaceStyle: theme == .dark ? .dark : .light)
+
         do {
-            return drawRoute(on: try await MKMapSnapshotter(options: options).start(), coordinates: coordinates)
+            let snapshot = try await MKMapSnapshotter(options: options).start()
+            return drawIntensityRoute(
+                snapshot: snapshot,
+                breadcrumbs: coordinates,
+                theme: theme
+            )
         } catch {
             return nil
         }
     }
 
-    private static func drawRoute(on snapshot: MKMapSnapshotter.Snapshot, coordinates: [CLLocationCoordinate2D]) -> UIImage {
-        let image = snapshot.image
-        #if os(iOS)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = image.scale
-        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
-            image.draw(at: .zero)
-            let path = UIBezierPath()
-            path.lineWidth = 10
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            path.move(to: snapshot.point(for: coordinates[0]))
-            coordinates.dropFirst().forEach { path.addLine(to: snapshot.point(for: $0)) }
-            UIColor(Theme.ember).setStroke()
-            path.stroke()
-            let start = snapshot.point(for: coordinates[0])
-            let finish = snapshot.point(for: coordinates[coordinates.count - 1])
-            UIColor(Theme.shareText).setFill()
-            UIBezierPath(ovalIn: CGRect(x: start.x - 9, y: start.y - 9, width: 18, height: 18)).fill()
-            UIColor(Theme.ember).setFill()
-            UIBezierPath(ovalIn: CGRect(x: finish.x - 11, y: finish.y - 11, width: 22, height: 22)).fill()
+    static func broadLocationLabel(coordinates: [GPSBreadcrumb]) async -> String? {
+        guard let midpoint = coordinates.dropFirst(coordinates.count / 2).first else { return nil }
+        let location = CLLocation(latitude: midpoint.latitude, longitude: midpoint.longitude)
+        guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
+        if let locality = placemark.locality, let area = placemark.administrativeArea, locality != area {
+            return "\(locality) · \(area)"
         }
-        #else
-        return image
-        #endif
+        return placemark.locality ?? placemark.administrativeArea ?? placemark.country
+    }
+
+    private static func drawIntensityRoute(
+        snapshot: MKMapSnapshotter.Snapshot,
+        breadcrumbs: [GPSBreadcrumb],
+        theme: ShareStoryTheme
+    ) -> UIImage {
+        let base = monochrome(snapshot.image, theme: theme)
+        let paces = breadcrumbs.map(\.paceSecPerKm).filter { $0.isFinite && $0 > 0 }
+        let median = paces.sorted().dropFirst(paces.count / 2).first
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = base.scale
+        return UIGraphicsImageRenderer(size: base.size, format: format).image { _ in
+            base.draw(at: .zero)
+            guard breadcrumbs.count >= 2 else { return }
+
+            let halo = UIBezierPath()
+            halo.lineWidth = 18
+            halo.lineCapStyle = .round
+            halo.lineJoinStyle = .round
+            halo.move(to: snapshot.point(for: CLLocationCoordinate2D(
+                latitude: breadcrumbs[0].latitude,
+                longitude: breadcrumbs[0].longitude
+            )))
+            breadcrumbs.dropFirst().forEach {
+                halo.addLine(to: snapshot.point(for: CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)))
+            }
+            UIColor(theme == .dark ? Theme.shareDarkCanvas : Theme.shareReceiptPaper)
+                .withAlphaComponent(0.72).setStroke()
+            halo.stroke()
+
+            for index in 1..<breadcrumbs.count {
+                let previous = breadcrumbs[index - 1]
+                let current = breadcrumbs[index]
+                let segment = UIBezierPath()
+                segment.lineWidth = 11
+                segment.lineCapStyle = .round
+                segment.move(to: snapshot.point(for: CLLocationCoordinate2D(
+                    latitude: previous.latitude, longitude: previous.longitude
+                )))
+                segment.addLine(to: snapshot.point(for: CLLocationCoordinate2D(
+                    latitude: current.latitude, longitude: current.longitude
+                )))
+                UIColor(intensityColor(pace: current.paceSecPerKm, median: median)).setStroke()
+                segment.stroke()
+            }
+
+            marker(at: breadcrumbs.first!, in: snapshot, color: UIColor(Theme.shareIntensityFast), radius: 8)
+            marker(at: breadcrumbs.last!, in: snapshot, color: UIColor(Theme.shareIntensityHard), radius: 10)
+        }
+    }
+
+    private static func intensityColor(pace: Double, median: Double?) -> Color {
+        guard let median, pace.isFinite, pace > 0 else { return Theme.shareRoutePink }
+        if pace <= median * 0.94 { return Theme.shareIntensityFast }
+        if pace >= median * 1.08 { return Theme.shareIntensityHard }
+        return Theme.shareIntensitySteady
+    }
+
+    private static func marker(
+        at breadcrumb: GPSBreadcrumb,
+        in snapshot: MKMapSnapshotter.Snapshot,
+        color: UIColor,
+        radius: CGFloat
+    ) {
+        let point = snapshot.point(for: CLLocationCoordinate2D(
+            latitude: breadcrumb.latitude, longitude: breadcrumb.longitude
+        ))
+        color.setFill()
+        UIBezierPath(ovalIn: CGRect(
+            x: point.x - radius, y: point.y - radius,
+            width: radius * 2, height: radius * 2
+        )).fill()
+    }
+
+    private static func monochrome(_ image: UIImage, theme: ShareStoryTheme) -> UIImage {
+        guard let input = CIImage(image: image),
+              let output = CIFilter(
+                name: "CIColorControls",
+                parameters: [
+                    kCIInputImageKey: input,
+                    kCIInputSaturationKey: 0.06,
+                    kCIInputContrastKey: theme == .dark ? 1.52 : 1.15,
+                    kCIInputBrightnessKey: theme == .dark ? 0.07 : 0.04,
+                ]
+              )?.outputImage,
+              let cgImage = CIContext(options: nil).createCGImage(output, from: output.extent)
+        else { return image }
+        return UIImage(cgImage: cgImage, scale: image.scale, orientation: image.imageOrientation)
     }
 }

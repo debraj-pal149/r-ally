@@ -71,9 +71,11 @@ enum EngineConstants {
     static let defaultFadeShoutCap: Int = 24
     static let grindCap: Int = 4
     static let finalPushCap: Int = 1
+    static let finalFinalPushCap: Int = 1
     static let resumeGraceSec: Double = 8
     static let escalationWindow: Double = 300
-    static let finalPushProgress: Double = 0.90
+    static let finalPushProgress: Double = 0.92
+    static let finalFinalPushProgress: Double = 0.98
 
     static let phoneOnlyDrop: Double = 0.12
     static let phoneOnlyStutter: Double = 0.30
@@ -82,6 +84,11 @@ enum EngineConstants {
     static let paceSlipDrop: Double = 0.07
     static let paceSlipHoldSec: Double = 8
     static let recoveryFraction: Double = 0.70
+
+    /// After a billed live-coach failure, wait this long before calling Claude again.
+    static let billedFailureBackoffSec: Double = 240
+    /// After this many thinking-only live replies in one run, stay on built-in lines.
+    static let thinkingOnlyFailureLimit = 3
 
     /// Used for calorie estimates when the athlete has not set a body weight.
     /// Nike uses an unpublished default so calories still work; Strava requires weight.

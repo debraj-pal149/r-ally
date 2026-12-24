@@ -21,6 +21,9 @@ packages:
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS
     from: 8.0.0
+  RevenueCat:
+    url: https://github.com/RevenueCat/purchases-ios
+    exactVersion: 5.99.2
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -37,6 +40,7 @@ targets:
           - Info.plist
           - RAlly.entitlements
           - GoogleService-Info.plist
+          - Configuration/Evolve.storekit
       - path: RAlly/GoogleService-Info.plist
         buildPhase: resources
         optional: true
@@ -58,6 +62,8 @@ targets:
         Release:
           MIXPANEL_TOKEN: $(MIXPANEL_PROD_TOKEN)
     dependencies:
+      - target: RAllyWatch
+        embed: true
       - package: Mixpanel
         product: Mixpanel
       - package: Firebase
@@ -66,8 +72,12 @@ targets:
         product: FirebaseFirestore
       - package: Firebase
         product: FirebaseCore
+      - package: Firebase
+        product: FirebaseFunctions
       - package: GoogleSignIn
         product: GoogleSignIn
+      - package: RevenueCat
+        product: RevenueCat
     info:
       path: RAlly/Info.plist
       properties:
@@ -75,12 +85,12 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSLocationWhenInUseUsageDescription: r-ally uses GPS to measure your pace and distance so it can shout at the right moment.
-        NSMotionUsageDescription: r-ally uses motion and cadence to tell when your form starts to fade.
-        NSBluetoothAlwaysUsageDescription: r-ally reads live heart rate from a Bluetooth strap or a watch in broadcast mode.
-        NSBluetoothPeripheralUsageDescription: r-ally connects to heart-rate straps so encouragement can use live effort.
-        NSHealthShareUsageDescription: r-ally reads heart rate and past workouts (including Nike Run Club runs synced to Apple Health) to understand your effort.
-        NSHealthUpdateUsageDescription: r-ally saves completed workouts to Apple Health.
+        NSLocationWhenInUseUsageDescription: R·ALLY uses GPS to measure your pace and distance so it can shout at the right moment.
+        NSMotionUsageDescription: R·ALLY uses motion and cadence to tell when your form starts to fade.
+        NSBluetoothAlwaysUsageDescription: R·ALLY reads live heart rate from a Bluetooth strap or a watch in broadcast mode.
+        NSBluetoothPeripheralUsageDescription: R·ALLY connects to heart-rate straps so encouragement can use live effort.
+        NSHealthShareUsageDescription: R·ALLY reads heart rate and past workouts (including Nike Run Club runs synced to Apple Health) to understand your effort.
+        NSHealthUpdateUsageDescription: R·ALLY saves completed workouts to Apple Health.
         UIBackgroundModes:
           - audio
           - location
@@ -93,6 +103,7 @@ targets:
         STRAVA_OAUTH_PROXY_URL: $(STRAVA_OAUTH_PROXY_URL)
         MIXPANEL_TOKEN: $(MIXPANEL_TOKEN)
         MIXPANEL_API_HOST: $(MIXPANEL_API_HOST)
+        REVENUECAT_PUBLIC_API_KEY: $(REVENUECAT_PUBLIC_API_KEY)
         CFBundleURLTypes:
           - CFBundleURLSchemes:
               - rally
@@ -113,6 +124,39 @@ targets:
         script: |
           ROOT="${SRCROOT}/../.."
           /bin/bash "${ROOT}/scripts/gen-secrets.sh"
+    postBuildScripts:
+      - name: Copy Firebase dSYMs
+        basedOnDependencyAnalysis: false
+        script: |
+          ROOT="${SRCROOT}/../.."
+          /bin/bash "${ROOT}/scripts/copy-firebase-dsyms.sh"
+  RAllyWatch:
+    type: application
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources:
+      - path: RAllyWatch
+        excludes:
+          - RAllyWatch.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rally.RAlly.watchkitapp
+        PRODUCT_NAME: RAlly Watch
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: RAllyWatch/RAllyWatch.entitlements
+        DEVELOPMENT_TEAM: "5LV8BN8Q4Q"
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES
+    info:
+      path: RAllyWatch/Info.plist
+      properties:
+        CFBundleDisplayName: R·ALLY
+        CFBundleIconName: AppIcon
+        WKCompanionAppBundleIdentifier: com.rally.RAlly
+        NSHealthShareUsageDescription: R·ALLY reads live workout measurements during your run.
+        NSHealthUpdateUsageDescription: R·ALLY records the workout you start from your iPhone.
   RAllyTests:
     type: bundle.unit-test
     platform: iOS
@@ -136,3 +180,14 @@ schemes:
     test:
       targets:
         - RAllyTests
+    run:
+      config: Debug
+      storeKitConfiguration: RAlly/Configuration/Evolve.storekit
+  RAlly Cost Lab:
+    build:
+      targets:
+        RAlly: all
+    run:
+      config: Debug
+      commandLineArguments:
+        "--cost-lab": true

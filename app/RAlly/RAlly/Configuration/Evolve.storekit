@@ -1,0 +1,103 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
+  "identifier" : "A11E0A01",
+  "nonRenewingSubscriptions" : [
+  ],
+  "products" : [
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      { "current" : null, "enabled" : false, "name" : "Load Products" },
+      { "current" : null, "enabled" : false, "name" : "Purchase" },
+      { "current" : null, "enabled" : false, "name" : "Verification" },
+      { "current" : null, "enabled" : false, "name" : "App Store Sync" },
+      { "current" : null, "enabled" : false, "name" : "Subscription Status" },
+      { "current" : null, "enabled" : false, "name" : "App Transaction" },
+      { "current" : null, "enabled" : false, "name" : "Manage Subscriptions Sheet" },
+      { "current" : null, "enabled" : false, "name" : "Refund Request Sheet" },
+      { "current" : null, "enabled" : false, "name" : "Offer Code Redeem Sheet" }
+    ],
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "E0010001",
+      "localizations" : [
+        {
+          "description" : "Unlimited RALLY runs",
+          "displayName" : "RALLY Evolve",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "RALLY Evolve",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+          ],
+          "codeOffers" : [
+          ],
+          "displayPrice" : "80.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "E0010002",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Unlimited RALLY runs, billed annually.",
+              "displayName" : "RALLY Evolve Annual",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.rally.RAlly.evolve.annual",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "RALLY Evolve Annual",
+          "subscriptionGroupID" : "E0010001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+          ]
+        },
+        {
+          "adHocOffers" : [
+          ],
+          "codeOffers" : [
+          ],
+          "displayPrice" : "7.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "E0010004",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Unlimited RALLY runs, billed monthly.",
+              "displayName" : "RALLY Evolve Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.rally.RAlly.evolve.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "RALLY Evolve Monthly",
+          "subscriptionGroupID" : "E0010001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

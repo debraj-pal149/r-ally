@@ -7,6 +7,8 @@ struct TriggerDecision: Sendable {
 
 final class TriggerPolicy {
     var fadeShoutCap: Int = EngineConstants.defaultFadeShoutCap
+    /// 1 is Full. 2 is Half, which doubles every speaking gap.
+    var gapScale: Double = 1
     private var lastSpokenT: TimeInterval = -10_000
     /// Session time when speech actually finished (real callback. Never WPM estimate).
     private var lastSpeechEndedT: TimeInterval = -10_000
@@ -16,6 +18,7 @@ final class TriggerPolicy {
     private var fadeTotal = 0
     private var grindCount = 0
     private var finalCount = 0
+    private var finalFinalCount = 0
     private var lastFadeT: TimeInterval = -10_000
     private var lastStopRecoverT: TimeInterval = -10_000
     private(set) var intensityMaximum = false
@@ -34,6 +37,7 @@ final class TriggerPolicy {
         fadeTotal = 0
         grindCount = 0
         finalCount = 0
+        finalFinalCount = 0
         lastFadeT = -10_000
         lastStopRecoverT = -10_000
         intensityMaximum = false
@@ -73,12 +77,13 @@ final class TriggerPolicy {
             case .recovery: CoachRhythm.followUpRefractorySec
             case .keepGoing: CoachRhythm.keepGoingSec * 0.85
             case .paceSlip: CoachRhythm.paceSlipRefractorySec
+            case .finalFinalPush: CoachRhythm.followUpRefractorySec
             // Cadence gated by QuitRiskEngine.lastEngagementT; only need a short gap here.
             case .engagement: CoachRhythm.breathGapSec * 2
             default: EngineConstants.refractorySec
             }
         }()
-        if t - lastSpokenT < refractory { return false }
+        if t - lastSpokenT < refractory * gapScale { return false }
         if t - lastStopRecoverT < EngineConstants.resumeGraceSec,
            kind != .stopped, kind != .stillStopped, kind != .recovery, kind != .keepGoing, kind != .engagement {
             return false
@@ -88,6 +93,8 @@ final class TriggerPolicy {
         if kind == .grindSupport, grindCount >= EngineConstants.grindCap { return false }
         if kind == .finalPush, finalCount >= EngineConstants.finalPushCap { return false }
         if kind == .finalPush, !goalDone { return false }
+        if kind == .finalFinalPush, finalFinalCount >= EngineConstants.finalFinalPushCap { return false }
+        if kind == .finalFinalPush, !goalDone { return false }
         return true
     }
 
@@ -100,6 +107,7 @@ final class TriggerPolicy {
         }
         if kind == .grindSupport { grindCount += 1 }
         if kind == .finalPush { finalCount += 1 }
+        if kind == .finalFinalPush { finalFinalCount += 1 }
         if kind == .preQuitFade {
             if t - lastFadeT < EngineConstants.escalationWindow, lastFadeT > 0 {
                 intensityMaximum = true
@@ -119,7 +127,7 @@ final class TriggerPolicy {
     private func usesFadeBudget(_ kind: TriggerKind) -> Bool {
         switch kind {
         case .preQuitFade, .paceSlip, .grindSupport, .finalPush: true
-        case .stopped, .stillStopped, .keepGoing, .recovery, .milestone, .engagement: false
+        case .stopped, .stillStopped, .keepGoing, .recovery, .finalFinalPush, .milestone, .engagement: false
         }
     }
 }

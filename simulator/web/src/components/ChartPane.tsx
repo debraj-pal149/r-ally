@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { themeColor } from "../theme";
 
 export interface SeriesPoint {
   t: number;
@@ -54,8 +55,8 @@ export default function ChartPane({ points, markers, activity }: Props) {
       legend: { show: false },
       scales: { x: { time: false } },
       axes: [
-        { stroke: "#8a94a0", grid: { stroke: "#1f252c" } },
-        { stroke: "#8a94a0", grid: { stroke: "#1f252c" } },
+        { stroke: themeColor("text-secondary"), grid: { stroke: themeColor("chart-grid") } },
+        { stroke: themeColor("text-secondary"), grid: { stroke: themeColor("chart-grid") } },
       ],
       series: [
         {},
@@ -69,7 +70,7 @@ export default function ChartPane({ points, markers, activity }: Props) {
               if (xs.length === 0) continue;
               const x = u.valToPos(m.t, "x", true);
               ctx.save();
-              ctx.strokeStyle = m.kind === "ground" ? "#ff4d4d" : m.kind === "trigger" ? "#ff5a1f" : "#8a94a0";
+              ctx.strokeStyle = m.kind === "ground" ? themeColor("danger") : m.kind === "trigger" ? themeColor("ember") : themeColor("text-secondary");
               ctx.setLineDash(m.kind === "ground" ? [4, 4] : []);
               ctx.lineWidth = m.kind === "trigger" ? 2 : 1;
               ctx.beginPath();
@@ -89,10 +90,10 @@ export default function ChartPane({ points, markers, activity }: Props) {
     el.current.appendChild(wrap);
 
     const panes: { data: (number | null)[]; color: string; fill?: string; h: number }[] = [
-      { data: hr, color: "#ff4d4d", h: 140 },
-      { data: out, color: "#ff5a1f", h: 140 },
-      { data: rhy, color: "#8a94a0", h: 110 },
-      { data: risk, color: "#ffb020", fill: "rgba(255,176,32,0.18)", h: 120 },
+      { data: hr, color: themeColor("danger"), h: 140 },
+      { data: out, color: themeColor("ember"), h: 140 },
+      { data: rhy, color: themeColor("text-secondary"), h: 110 },
+      { data: risk, color: themeColor("warn"), fill: themeColor("warn-fill"), h: 120 },
     ];
     const plots: uPlot[] = [];
     panes.forEach((p) => {
@@ -116,10 +117,10 @@ export default function ChartPane({ points, markers, activity }: Props) {
   return (
     <div>
       <div className="row" style={{ padding: "4px 8px", gap: 16, color: "var(--text-secondary)", fontSize: 12 }}>
-        <span style={{ color: "#ff4d4d" }}>HR</span>
-        <span style={{ color: "#ff5a1f" }}>{outputLabel}</span>
+        <span style={{ color: "var(--danger)" }}>HR</span>
+        <span style={{ color: "var(--ember)" }}>{outputLabel}</span>
         <span>rhythm</span>
-        <span style={{ color: "#ffb020" }}>app risk</span>
+        <span style={{ color: "var(--warn)" }}>app risk</span>
         <span>— dashed red = ground truth · ember = rally</span>
       </div>
       <div ref={el} />

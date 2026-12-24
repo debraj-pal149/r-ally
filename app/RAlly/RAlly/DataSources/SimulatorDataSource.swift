@@ -16,6 +16,7 @@ final class SimulatorDataSource: NSObject, WorkoutDataSource, URLSessionWebSocke
     var onEnded: ((TimeInterval) -> Void)?
     var onConnectionChange: ((Bool) -> Void)?
     var onScenarioEnded: (() -> Void)?
+    var onRunConfig: ((SimulatorProtocol.CostLabConfig) -> Void)?
 
     init(url: URL) {
         self.url = url
@@ -53,6 +54,24 @@ final class SimulatorDataSource: NSObject, WorkoutDataSource, URLSessionWebSocke
     func sendSpeechDone(t: TimeInterval) {
         guard let s = SimulatorProtocol.encode(SimulatorProtocol.SpeechDone(t: t)) else { return }
         sendJSON(s)
+    }
+
+    func sendCostUpdate(_ summary: RunCostSummary) {
+        guard let value = SimulatorProtocol.encode(SimulatorProtocol.CostUpdate(summary: summary)) else { return }
+        sendJSON(value)
+    }
+
+    func postCostComplete(_ summary: RunCostSummary) async {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        components.scheme = components.scheme == "wss" ? "https" : "http"
+        components.path = "/api/cost-complete"
+        components.query = nil
+        guard let endpoint = components.url else { return }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(summary)
+        _ = try? await URLSession.shared.data(for: request)
     }
 
     private func connect() {
@@ -113,6 +132,10 @@ final class SimulatorDataSource: NSObject, WorkoutDataSource, URLSessionWebSocke
                     guard let kind = MetricKind(rawValue: s.k) else { continue }
                     handler?(MetricSample(kind: kind, value: s.x, timestamp: decoded.t, source: .simulator))
                 }
+            }
+        case "runConfig":
+            if let decoded = try? JSONDecoder().decode(SimulatorProtocol.RunConfig.self, from: data) {
+                DispatchQueue.main.async { self.onRunConfig?(decoded.config) }
             }
         case "scenarioEnded":
             if let decoded = try? JSONDecoder().decode(SimulatorProtocol.ScenarioEnded.self, from: data) {

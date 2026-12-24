@@ -132,7 +132,7 @@ final class WorkoutSessionRecord {
                 headline: headline,
                 debrief: debrief,
                 turningPointText: debrief,
-                athleteGrade: grade,
+                athleteGrade: CoachGrade.normalized(grade),
                 coachQuote: quote
             )
         }
@@ -140,7 +140,7 @@ final class WorkoutSessionRecord {
             headline: "THE WORK GOT DONE.",
             debrief: "You covered \(Formatters.km(distanceM)) in \(Formatters.clock(durationSec)). The record is in the book. Carry it into the next round.",
             turningPointText: "You kept moving and finished the session.",
-            athleteGrade: "FINISHED",
+            athleteGrade: "A",
             coachQuote: "The street keeps receipts. So do we."
         )
     }

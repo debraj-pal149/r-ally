@@ -30,6 +30,26 @@ enum SimulatorProtocol {
         var t: Double
     }
 
+    struct CostLabConfig: Codable {
+        var label: String
+        var persona: String
+        var coachingEnabled: Bool
+        var prompt: String?
+        var goalMeters: Double
+    }
+
+    struct RunConfig: Codable {
+        var v: Int
+        var type: String
+        var config: CostLabConfig
+    }
+
+    struct CostUpdate: Codable {
+        var v: Int = 1
+        var type: String = "costUpdate"
+        var summary: RunCostSummary
+    }
+
     struct AppHello: Codable {
         var v: Int = 1
         var type: String = "appHello"

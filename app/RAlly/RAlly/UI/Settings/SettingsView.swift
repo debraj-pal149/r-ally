@@ -4,8 +4,9 @@ import AVFoundation
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
-    @State private var showAddDevice = false
+    @State private var showAppleWatchSetup = false
     @State private var settingsWeightText = ""
+    @StateObject private var appleWatch = AppleWatchConnectionManager.shared
 
     var body: some View {
         ZStack {
@@ -17,6 +18,7 @@ struct SettingsView: View {
                     sourceCard
                     runnerLevelCard
                     voiceAuditionDashboard
+                    coachLevelCard
                     athleteCard
                     healthCard
                     if StravaClient.isConfigured { stravaCard }
@@ -33,9 +35,10 @@ struct SettingsView: View {
         .foregroundStyle(Theme.textPrimary)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarHidden(true)
-        .sheet(isPresented: $showAddDevice) {
-            AddDeviceSheet()
+        .sheet(isPresented: $showAppleWatchSetup) {
+            AppleWatchSetupSheet()
         }
+        .onAppear { appleWatch.refresh() }
         .onDisappear { model.persistProfile() }
     }
 
@@ -105,28 +108,7 @@ struct SettingsView: View {
     var sourceCard: some View {
         HairlineCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    SectionLabel(text: "Source")
-                    Spacer()
-                    Button {
-                        Haptics.tap()
-                        showAddDevice = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("ADD")
-                                .font(Theme.label(10, .bold))
-                                .tracking(0.8)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .foregroundStyle(Theme.textPrimary)
-                        .rallyGlassCapsule(.interactive)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Add device or source")
-                }
+                SectionLabel(text: "Source")
 
                 VStack(spacing: 6) {
                     HStack(spacing: 10) {
@@ -149,6 +131,41 @@ struct SettingsView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .rallyRowFill(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    Button {
+                        Haptics.tap()
+                        showAppleWatchSetup = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "applewatch.radiowaves.left.and.right")
+                                .font(.system(size: 16))
+                                .foregroundStyle(appleWatchStatusColor)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Apple Watch")
+                                    .font(Theme.headline(13, .bold))
+                                    .foregroundStyle(Theme.textPrimary)
+                                Text(appleWatchStatusText)
+                                    .font(Theme.body(11))
+                                    .foregroundStyle(Theme.textMuted)
+                            }
+                            Spacer()
+                            if appleWatch.availability == .checking {
+                                ProgressView().tint(Theme.ember)
+                            } else {
+                                Circle()
+                                    .fill(appleWatchStatusColor)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .rallyRowFill(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Apple Watch, \(appleWatchStatusText)")
 
                     // Connected BLE sensors
                     ForEach(model.universalBle.connectedDeviceNames, id: \.self) { bleName in
@@ -202,6 +219,23 @@ struct SettingsView: View {
         }
     }
 
+    private var appleWatchStatusText: String {
+        switch appleWatch.availability {
+        case .checking: "Checking connection…"
+        case .noPairedWatch: "No paired Watch"
+        case .installRequired: "Install R·ALLY on Apple Watch"
+        case .ready where appleWatch.isEnabled: "Ready for live run measurements"
+        case .ready: "Companion installed · tap to enable"
+        case .unavailable: "Unavailable on this iPhone"
+        }
+    }
+
+    private var appleWatchStatusColor: Color {
+        if appleWatch.availability == .ready, appleWatch.isEnabled { return Theme.pulse }
+        if appleWatch.availability == .installRequired { return Theme.warn }
+        return Theme.textMuted
+    }
+
     var runnerLevelCard: some View {
         HairlineCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -242,6 +276,12 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    var coachLevelCard: some View {
+        HairlineCard {
+            CoachLevelPicker()
         }
     }
 

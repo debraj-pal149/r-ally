@@ -36,7 +36,7 @@ struct WelcomeView: View {
                 .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 0) {
-                RallyBrandMark(height: 20)
+                RallyBrandMark(height: 26)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 8)
 

@@ -16,6 +16,7 @@ enum RallyAnalytics {
 
     static func start() {
         guard !started else { return }
+        guard !CostLabRuntime.enabled else { return }
         started = true
         // Older builds stored an opt-out preference. Clear it so past opt-outs do not stick.
         UserDefaults.standard.removeObject(forKey: AccountKeys.analyticsOptOut)
@@ -204,6 +205,32 @@ enum RallyAnalytics {
         flush()
     }
 
+    /// Reports only structural guard metadata. The rejected payload and matched
+    /// value are deliberately excluded from both Mixpanel and local diagnostics.
+    static func privacyPayloadBlocked(_ record: PrivacyDiagnosticRecord) {
+        trackPrivacyGuardEvent("privacy_payload_blocked", record: record)
+    }
+
+    static func privacyPayloadSanitized(_ record: PrivacyDiagnosticRecord) {
+        trackPrivacyGuardEvent("privacy_payload_sanitized", record: record)
+    }
+
+    private static func trackPrivacyGuardEvent(_ name: String, record: PrivacyDiagnosticRecord) {
+        track(name, [
+            "diagnostic_id": record.id.uuidString,
+            "provider_category": record.providerCategory,
+            "request_type": record.requestType,
+            "violation_type": record.violationType,
+            "payload_field": record.payloadField,
+            "sanitization_stage": record.sanitizationStage,
+            "payload_sent": record.payloadSent,
+            "guard_version": record.guardVersion,
+            "prompt_schema_version": record.promptSchemaVersion,
+            "length_bucket": record.lengthBucket,
+        ])
+        flush()
+    }
+
     #if DEBUG
     /// A simulator-only end-to-end ingestion check. Product dashboards must
     /// exclude `diagnostic_event=true` as documented in the event catalogue.
@@ -365,13 +392,38 @@ struct RunCostSummary: Codable, Sendable {
     var durationSeconds: Double
     var pricing: MLPricingCatalog
     var liveInput = 0, liveOutput = 0, liveRequests = 0
+    var liveCacheWrite = 0, liveCacheRead = 0
     var reportInput = 0, reportOutput = 0, reportRequests = 0
+    var reportCacheWrite = 0, reportCacheRead = 0
+    var liveTimeouts = 0, liveHTTPErrors = 0, liveMaxTokens = 0, liveParseFailures = 0
+    var reportTimeouts = 0, reportHTTPErrors = 0, reportMaxTokens = 0, reportParseFailures = 0
     var fishBytes = 0, fishRequests = 0
     var elevenCharacters = 0, elevenRequests = 0
     var memoryHits = 0, diskHits = 0, dedupJoins = 0, fallbacks = 0
 
-    var liveCost: Double { Double(liveInput) / 1_000_000 * pricing.anthropicInputPerMillion + Double(liveOutput) / 1_000_000 * pricing.anthropicOutputPerMillion }
-    var reportCost: Double { Double(reportInput) / 1_000_000 * pricing.anthropicInputPerMillion + Double(reportOutput) / 1_000_000 * pricing.anthropicOutputPerMillion }
+    var liveCost: Double {
+        Self.anthropicCost(
+            totalInput: liveInput, cacheWrite: liveCacheWrite, cacheRead: liveCacheRead,
+            output: liveOutput, pricing: pricing
+        )
+    }
+    var reportCost: Double {
+        Self.anthropicCost(
+            totalInput: reportInput, cacheWrite: reportCacheWrite, cacheRead: reportCacheRead,
+            output: reportOutput, pricing: pricing
+        )
+    }
+
+    static func anthropicCost(
+        totalInput: Int, cacheWrite: Int, cacheRead: Int, output: Int, pricing: MLPricingCatalog
+    ) -> Double {
+        let uncached = max(0, totalInput - cacheWrite - cacheRead)
+        let billedInput = Double(uncached)
+            + Double(cacheWrite) * AnthropicConfiguration.cacheWriteMultiplier
+            + Double(cacheRead) * AnthropicConfiguration.cacheReadMultiplier
+        return billedInput / 1_000_000 * pricing.anthropicInputPerMillion
+            + Double(output) / 1_000_000 * pricing.anthropicOutputPerMillion
+    }
     var fishCost: Double { Double(fishBytes) / 1_000_000 * pricing.fishPerMillionUTF8Bytes }
     var elevenCost: Double { Double(elevenCharacters) / 1_000 * pricing.elevenLabsPerThousandCharacters }
     var totalCost: Double { liveCost + reportCost + fishCost + elevenCost }
@@ -380,8 +432,12 @@ struct RunCostSummary: Codable, Sendable {
         ["$insert_id": "run_cost_\(runID.uuidString)", "run_id": runID.uuidString,
          "distance_m": distanceM, "duration_seconds": durationSeconds,
          "pricing_version": pricing.version, "pricing_effective_at": pricing.effectiveAt, "currency": "USD",
-         "anthropic_live_model": "claude-haiku-5-5", "anthropic_live_input_tokens": liveInput, "anthropic_live_output_tokens": liveOutput, "anthropic_live_requests": liveRequests, "anthropic_live_cost_usd": liveCost,
-         "anthropic_report_model": "claude-haiku-5-5", "anthropic_report_input_tokens": reportInput, "anthropic_report_output_tokens": reportOutput, "anthropic_report_requests": reportRequests, "anthropic_report_cost_usd": reportCost,
+         "anthropic_live_model": AnthropicConfiguration.modelID, "anthropic_live_input_tokens": liveInput, "anthropic_live_output_tokens": liveOutput, "anthropic_live_requests": liveRequests, "anthropic_live_cost_usd": liveCost,
+         "anthropic_live_cache_write_tokens": liveCacheWrite, "anthropic_live_cache_read_tokens": liveCacheRead,
+         "anthropic_live_timeout_count": liveTimeouts, "anthropic_live_http_error_count": liveHTTPErrors, "anthropic_live_max_tokens_count": liveMaxTokens, "anthropic_live_parse_failure_count": liveParseFailures,
+         "anthropic_report_model": AnthropicConfiguration.modelID, "anthropic_report_input_tokens": reportInput, "anthropic_report_output_tokens": reportOutput, "anthropic_report_requests": reportRequests, "anthropic_report_cost_usd": reportCost,
+         "anthropic_report_cache_write_tokens": reportCacheWrite, "anthropic_report_cache_read_tokens": reportCacheRead,
+         "anthropic_report_timeout_count": reportTimeouts, "anthropic_report_http_error_count": reportHTTPErrors, "anthropic_report_max_tokens_count": reportMaxTokens, "anthropic_report_parse_failure_count": reportParseFailures,
          "fish_tts_model": "s2-pro", "fish_tts_utf8_bytes": fishBytes, "fish_tts_requests": fishRequests, "fish_tts_cost_usd": fishCost,
          "elevenlabs_tts_model": "eleven_turbo_v2_5", "elevenlabs_tts_characters": elevenCharacters, "elevenlabs_tts_requests": elevenRequests, "elevenlabs_tts_cost_usd": elevenCost,
          "tts_memory_cache_hits": memoryHits, "tts_disk_cache_hits": diskHits, "tts_dedup_joins": dedupJoins, "tts_fallback_count": fallbacks,
@@ -399,10 +455,48 @@ actor RunCostLedger {
         current = RunCostSummary(runID: UUID(), distanceM: 0, durationSeconds: 0, pricing: .current)
         active = true
     }
-    func anthropic(input: Int, output: Int, function: CostFunction) {
+    func anthropic(usage: AnthropicUsage, function: CostFunction) {
+        anthropic(
+            input: usage.totalInputTokens,
+            output: usage.output_tokens,
+            cacheWrite: usage.cacheWriteTokens,
+            cacheRead: usage.cacheReadTokens,
+            function: function
+        )
+    }
+    func anthropic(input: Int, output: Int, cacheWrite: Int = 0, cacheRead: Int = 0, function: CostFunction) {
         guard active else { return }
-        if function == .liveCoach { current.liveInput += input; current.liveOutput += output; current.liveRequests += 1 }
-        else { current.reportInput += input; current.reportOutput += output; current.reportRequests += 1 }
+        if function == .liveCoach {
+            current.liveInput += input
+            current.liveOutput += output
+            current.liveCacheWrite += cacheWrite
+            current.liveCacheRead += cacheRead
+            current.liveRequests += 1
+        } else {
+            current.reportInput += input
+            current.reportOutput += output
+            current.reportCacheWrite += cacheWrite
+            current.reportCacheRead += cacheRead
+            current.reportRequests += 1
+        }
+    }
+    func anthropicFailure(_ failure: AnthropicFailureClass, function: CostFunction) {
+        guard active else { return }
+        if function == .liveCoach {
+            switch failure {
+            case .timeout: current.liveTimeouts += 1
+            case .httpError: current.liveHTTPErrors += 1
+            case .maxTokens: current.liveMaxTokens += 1
+            case .parseFailure: current.liveParseFailures += 1
+            }
+        } else {
+            switch failure {
+            case .timeout: current.reportTimeouts += 1
+            case .httpError: current.reportHTTPErrors += 1
+            case .maxTokens: current.reportMaxTokens += 1
+            case .parseFailure: current.reportParseFailures += 1
+            }
+        }
     }
     func ttsNetwork(provider: CloudTTSProvider, text: String) {
         guard active else { return }
@@ -415,6 +509,7 @@ actor RunCostLedger {
     }
     func dedupJoin() { if active { current.dedupJoins += 1 } }
     func fallback() { if active { current.fallbacks += 1 } }
+    func snapshot() -> RunCostSummary { current }
     func finalize(runID: UUID, distanceM: Double, duration: Double) -> RunCostSummary {
         current.runID = runID; current.distanceM = distanceM; current.durationSeconds = duration
         active = false

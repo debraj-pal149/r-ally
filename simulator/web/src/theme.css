@@ -1,16 +1,6 @@
 @import url("https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&display=swap");
 
 :root {
-  --bg: #07080a;
-  --surface: #12151a;
-  --surface-raised: #1a1f26;
-  --hairline: rgba(255, 255, 255, 0.07);
-  --ember: #ff5a1f;
-  --ember-soft: #ff8a50;
-  --pulse: #3ee08a;
-  --warn: #f5b942;
-  --text: #f4f1ec;
-  --text-secondary: #8b938c;
   --radius: 18px;
   --display: "Barlow Condensed", "Arial Narrow", sans-serif;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -20,8 +10,8 @@
 html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
 body {
   background:
-    radial-gradient(900px 420px at 100% -10%, rgba(255, 90, 31, 0.18), transparent 55%),
-    radial-gradient(700px 380px at 0% 110%, rgba(28, 20, 12, 0.9), transparent 50%),
+    radial-gradient(900px 420px at 100% -10%, var(--glow-primary), transparent 55%),
+    radial-gradient(700px 380px at 0% 110%, var(--glow-secondary), transparent 50%),
     var(--bg);
 }
 button, input, select { font: inherit; color: inherit; }
@@ -39,14 +29,14 @@ button {
   text-transform: uppercase;
   transition: transform 0.15s ease, background 0.15s ease;
 }
-button:hover { background: #232a33; }
+button:hover { background: var(--surface-hover); }
 button.primary {
-  background: linear-gradient(135deg, #ff8a50, #ff5a1f 45%, #c43a12);
+  background: linear-gradient(135deg, var(--ember-soft), var(--ember) 45%, var(--ember-deep));
   border: none;
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 800;
   letter-spacing: 0.08em;
-  box-shadow: 0 10px 28px rgba(255, 90, 31, 0.28);
+  box-shadow: 0 10px 28px var(--ember-shadow);
 }
 button:disabled { opacity: 0.4; cursor: default; }
 label {
@@ -61,7 +51,7 @@ label {
   gap: 8px;
 }
 input, select {
-  background: rgba(18, 21, 26, 0.9);
+  background: var(--surface-glass);
   border: 1px solid var(--hairline);
   border-radius: 12px;
   padding: 8px 12px;
@@ -69,12 +59,12 @@ input, select {
 input[type="range"] { accent-color: var(--ember); }
 .dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; margin-right: 6px; }
 .dot.on { background: var(--pulse); box-shadow: 0 0 8px var(--pulse); }
-.dot.off { background: #3a414a; }
+.dot.off { background: var(--dot-off); }
 .app { display: flex; flex-direction: column; height: 100%; }
 header.bar {
   display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
   padding: 14px 20px;
-  background: rgba(12, 14, 18, 0.72);
+  background: var(--header-glass);
   border-bottom: 1px solid var(--hairline);
   backdrop-filter: blur(16px);
 }
@@ -88,7 +78,7 @@ header.bar h1 {
 }
 header.bar h1 span { color: var(--ember); }
 .badge {
-  background: rgba(26, 31, 38, 0.9);
+  background: var(--surface-raised);
   border: 1px solid var(--hairline);
   border-radius: 999px;
   padding: 5px 12px;
@@ -101,7 +91,7 @@ header.bar h1 span { color: var(--ember); }
 }
 .layout { display: grid; grid-template-columns: 1fr 340px; gap: 16px; padding: 16px; flex: 1; min-height: 0; }
 .charts {
-  background: rgba(18, 21, 26, 0.72);
+  background: var(--surface-glass);
   border: 1px solid var(--hairline);
   border-radius: 22px;
   padding: 10px;
@@ -110,7 +100,7 @@ header.bar h1 span { color: var(--ember); }
 }
 .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
 .panel {
-  background: rgba(18, 21, 26, 0.78);
+  background: var(--surface-glass);
   border: 1px solid var(--hairline);
   border-radius: 20px;
   padding: 16px;

@@ -10,7 +10,7 @@ Recommended Mixpanel board cards:
   `fish_tts_cost_usd`, and `elevenlabs_tts_cost_usd`.
 - Function: live coach LLM, live coach TTS, post-run report LLM.
 - Unit economics: average `cost_per_km_usd`, segmented by environment.
-- Reliability: sums of `tts_fallback_count`, `tts_dedup_joins`, and cache hits.
+- Reliability: sums of `tts_fallback_count`, `tts_dedup_joins`, cache hits, and Claude failure counts (`anthropic_live_timeout_count`, `anthropic_live_http_error_count`, `anthropic_live_max_tokens_count`, `anthropic_live_parse_failure_count`, and the matching report fields).
 
 Exclude events with `diagnostic_event=true` from product reporting.
 

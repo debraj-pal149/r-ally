@@ -11,10 +11,16 @@ struct PromptBuilderTests {
         let user = PromptBuilder.user(.init(
             activity: .running, elapsed: 1300, progressLabel: "3.4 km of 5.0 km goal (68%)",
             snapshot: "pace slipping", prompt: "Don't let me negotiate with myself",
-            athleteName: "Deb", intensityMaximum: false, recent: ["Go"], persona: p
+            intensityMaximum: false, recent: ["Go"], persona: p
         ))
-        #expect(user.contains("Deb"))
+        #expect(user.contains("Deb") == false)
         #expect(user.contains("running"))
+    }
+
+    @Test func requestsBothFinishPushCategories() {
+        let sys = PromptBuilder.system(persona: .named(.sarge))
+        #expect(sys.contains("\"final_push\""))
+        #expect(sys.contains("\"final_final_push\""))
     }
 }
 
@@ -28,6 +34,16 @@ struct FallbackLinesTests {
             let engagement = FallbackLines.all(persona: p, kind: .engagement)
             #expect(engagement.count >= 3)
         }
+    }
+
+    @Test func engagementBanksAreDoubled() {
+        for persona in Persona.ID.allCases {
+            let counts = EngagementLines.bankCounts(persona: persona)
+            #expect(counts.tips >= 10)
+            #expect(counts.jokes >= 20)
+            #expect(counts.health >= 20)
+        }
+        #expect(CoachRhythm.engagementSec <= 80 / 1.3)
     }
 }
 

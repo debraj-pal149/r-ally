@@ -77,7 +77,7 @@ final class StravaClient: NSObject, ASWebAuthenticationPresentationContextProvid
             body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
         }
         field("data_type", "tcx")
-        field("name", "r-ally \(session.activity.title)")
+        field("name", "R·ALLY \(session.activity.title)")
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"rally.tcx\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: application/xml\r\n\r\n".data(using: .utf8)!)

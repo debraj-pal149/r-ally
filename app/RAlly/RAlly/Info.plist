@@ -45,27 +45,29 @@
 	<string>$(ELEVENLABS_API_KEY)</string>
 	<key>FISH_AUDIO_API_KEY</key>
 	<string>$(FISH_AUDIO_API_KEY)</string>
-	<key>MIXPANEL_TOKEN</key>
-	<string>$(MIXPANEL_TOKEN)</string>
 	<key>MIXPANEL_API_HOST</key>
 	<string>$(MIXPANEL_API_HOST)</string>
+	<key>MIXPANEL_TOKEN</key>
+	<string>$(MIXPANEL_TOKEN)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>r-ally reads live heart rate from a Bluetooth strap or a watch in broadcast mode.</string>
+	<string>R·ALLY reads live heart rate from a Bluetooth strap or a watch in broadcast mode.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>r-ally connects to heart-rate straps so encouragement can use live effort.</string>
+	<string>R·ALLY connects to heart-rate straps so encouragement can use live effort.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>r-ally reads heart rate and past workouts (including Nike Run Club runs synced to Apple Health) to understand your effort.</string>
+	<string>R·ALLY reads heart rate and past workouts (including Nike Run Club runs synced to Apple Health) to understand your effort.</string>
 	<key>NSHealthUpdateUsageDescription</key>
-	<string>r-ally saves completed workouts to Apple Health.</string>
+	<string>R·ALLY saves completed workouts to Apple Health.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>r-ally uses GPS to measure your pace and distance so it can shout at the right moment.</string>
+	<string>R·ALLY uses GPS to measure your pace and distance so it can shout at the right moment.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>r-ally uses motion and cadence to tell when your form starts to fade.</string>
+	<string>R·ALLY uses motion and cadence to tell when your form starts to fade.</string>
+	<key>REVENUECAT_PUBLIC_API_KEY</key>
+	<string>$(REVENUECAT_PUBLIC_API_KEY)</string>
 	<key>STRAVA_CLIENT_ID</key>
 	<string>$(STRAVA_CLIENT_ID)</string>
 	<key>STRAVA_OAUTH_PROXY_URL</key>

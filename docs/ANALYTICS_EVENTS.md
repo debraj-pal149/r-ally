@@ -24,7 +24,9 @@ Every event includes `event_source` (`ios_app` or `website`) and `environment` (
 | `activated` | iOS | Activation requirements become true | `days_since_install` |
 | `workout_started` | iOS | Workout starts | `persona`, `goal_m`, `runner_level`, `unit` |
 | `workout_finished` | iOS | Workout finishes | duration, distance, pace, calories, rallies, PBs |
-| `run_cost_summary` | iOS | Post-run report completes, once per completed run | raw tokens/bytes/characters, provider/function costs, cache/fallback counts, pricing version, `$insert_id` |
+| `run_cost_summary` | iOS | Post-run report completes, once per completed run | raw tokens/bytes/characters, cache write/read tokens, provider/function costs, Claude failure counts (`timeout`, `http_error`, `max_tokens`, `parse_failure`), TTS cache/fallback counts, pricing version, `$insert_id`. Failure properties never include prompt text. |
+| `privacy_payload_blocked` | iOS | The outbound privacy guard rejects a cloud AI or voice payload before transmission | diagnostic ID, provider category, request type, violation type, payload field, guard/schema versions, length bucket, `payload_sent=false` |
+| `privacy_payload_sanitized` | iOS | Protected text is redacted locally, re-verified and the sanitized cloud request continues | diagnostic ID, provider category, request type, violation type, payload field, guard/schema versions, length bucket, `payload_sent=true` |
 
 ## Product actions
 
@@ -33,3 +35,6 @@ The iOS app also emits `workout_pause_changed`, `coach_mute_changed`, `persona_c
 ## Diagnostics
 
 Verifier event names begin with `rally_verifier_` and carry `diagnostic_event=true`. The Debug simulator cost verifier uses `run_cost_summary` with `diagnostic_name=ios_simulator_completed_run_cost_v1` and the same diagnostic flag. They prove delivery only and must not be included in product reporting.
+
+`privacy_payload_blocked` never includes the rejected prompt, the detected value, coach text, user text, or a provider API key.
+`privacy_payload_sanitized` follows the same metadata-only rule. It confirms that the original protected fragment stayed on-device while normal cloud generation continued with the redacted payload.

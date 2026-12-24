@@ -1,5 +1,5 @@
 {
-  "originHash" : "d98bad30c2862bdc0465941c33b450eb0150ac7f9755f82347bc39ef90fd13a5",
+  "originHash" : "7592d0a0dbcee276047f1d1ded4f4207dc9770c226d7e8bd9e054065b9d1e2bc",
   "pins" : [
     {
       "identity" : "abseil-cpp-binary",
@@ -161,6 +161,15 @@
       "state" : {
         "revision" : "f4a19a3c313dc2616c70bb49d29a799fb16be837",
         "version" : "2.4.1"
+      }
+    },
+    {
+      "identity" : "purchases-ios",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/RevenueCat/purchases-ios",
+      "state" : {
+        "revision" : "86163364e0e45224897c4e5ef5a9da04b25c945b",
+        "version" : "5.99.2"
       }
     },
     {

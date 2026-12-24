@@ -26,7 +26,11 @@ export type MetricKind =
   | "repCount"
   | "motionIntensityG"
   | "distanceM"
-  | "activeEnergyKcal";
+  | "activeEnergyKcal"
+  | "altitudeM"
+  | "gradePercent"
+  | "latitude"
+  | "longitude";
 
 export type EngineState =
   | "CRUISING"
@@ -82,6 +86,58 @@ export interface ScenarioEndedMsg {
   v: 1;
   type: "scenarioEnded";
   t: number;
+}
+
+export interface CostLabConfig {
+  label: string;
+  persona: string;
+  coachingEnabled: boolean;
+  prompt: string | null;
+  goalMeters: number;
+}
+
+export interface RunConfigMsg {
+  v: 1;
+  type: "runConfig";
+  config: CostLabConfig;
+}
+
+export interface CostSummaryWire {
+  runID: string;
+  distanceM: number;
+  durationSeconds: number;
+  pricing: {
+    version: string;
+    effectiveAt: string;
+    anthropicInputPerMillion: number;
+    anthropicOutputPerMillion: number;
+    fishPerMillionUTF8Bytes: number;
+    elevenLabsPerThousandCharacters: number;
+  };
+  liveInput: number;
+  liveOutput: number;
+  liveRequests: number;
+  liveCacheWrite?: number;
+  liveCacheRead?: number;
+  reportInput: number;
+  reportOutput: number;
+  reportRequests: number;
+  reportCacheWrite?: number;
+  reportCacheRead?: number;
+  fishBytes: number;
+  fishRequests: number;
+  elevenCharacters: number;
+  elevenRequests: number;
+  memoryHits: number;
+  diskHits: number;
+  dedupJoins: number;
+  fallbacks: number;
+}
+
+export interface CostUpdateMsg {
+  v: 1;
+  type: "costUpdate";
+  summary: CostSummaryWire;
 }
 
 /** app → simulator */
@@ -153,8 +209,8 @@ export interface ControlStateMsg {
   dashboardConnected: boolean;
 }
 
-export type StreamDownMsg = HelloMsg | MetricsMsg | ScenarioEndedMsg;
-export type StreamUpMsg = AppHelloMsg | RiskMsg | TriggerMsg | SpeechDoneMsg;
+export type StreamDownMsg = HelloMsg | MetricsMsg | ScenarioEndedMsg | RunConfigMsg;
+export type StreamUpMsg = AppHelloMsg | RiskMsg | TriggerMsg | SpeechDoneMsg | CostUpdateMsg;
 export type DashboardMsg =
   | StreamDownMsg
   | StreamUpMsg

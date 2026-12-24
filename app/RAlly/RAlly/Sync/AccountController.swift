@@ -21,6 +21,7 @@ final class AccountController {
 
     private weak var modelContext: ModelContext?
     private weak var appModel: AppModel?
+    private let access = AccessController.shared
     private var pendingAfterAuth: (() -> Void)?
 
     private init() {
@@ -37,6 +38,19 @@ final class AccountController {
         SyncEngine.shared.startIfSignedIn()
         if AuthService.shared.isSignedIn {
             RallyAnalytics.identifyAccount(uid: AuthService.shared.current?.uid)
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let state = try await self.access.configureForCurrentUser()
+                    self.applyAccessDestination(state)
+                } catch {
+                    self.lastError = error.localizedDescription
+                }
+            }
+        } else if appModel.didOnboard {
+            // Accounts are mandatory in the freemium build. Existing local
+            // users sign in once, then the server restores completed setup.
+            appModel.route = .onboarding
         }
     }
 
@@ -79,6 +93,8 @@ final class AccountController {
             let snap = try await work()
             try await handlePostSignIn(uid: snap.uid)
             RallyAnalytics.identifyAccount(uid: snap.uid)
+            let state = try await access.configureForCurrentUser()
+            applyAccessDestination(state)
         } catch {
             lastError = error.localizedDescription
         }
@@ -151,6 +167,10 @@ final class AccountController {
                 try wipeLocalProductData(keepAthletePrefs: false)
             }
             try AuthService.shared.signOut()
+            access.resetForSignOut()
+            appModel?.didOnboard = false
+            UserDefaults.standard.set(false, forKey: "didOnboard")
+            appModel?.route = .onboarding
             RallyAnalytics.resetIdentity()
         } catch {
             lastError = error.localizedDescription
@@ -168,6 +188,7 @@ final class AccountController {
         SyncEngine.shared.stopListening()
         do {
             try await SyncEngine.shared.deleteCloudTree(uid: uid)
+            try await access.deleteServerAccessState()
             do {
                 try await AuthService.shared.deleteFirebaseUser()
             } catch AuthServiceError.recentLoginRequired {
@@ -240,6 +261,26 @@ final class AccountController {
         return snap.documents.filter { doc in
             doc.data()["deletedAt"] == nil || doc.data()["deletedAt"] is NSNull
         }.count
+    }
+
+    func completeSetup() async throws {
+        try await access.completeSetup()
+    }
+
+    private func applyAccessDestination(_ state: EvolveAccessState) {
+        guard let appModel else { return }
+        switch AccountAccessRouter.destination(isSignedIn: isSignedIn, state: state) {
+        case .onboarding:
+            appModel.route = .onboarding
+        case .home:
+            appModel.didOnboard = true
+            UserDefaults.standard.set(true, forKey: "didOnboard")
+            appModel.route = .home
+        case .paywall:
+            appModel.didOnboard = true
+            UserDefaults.standard.set(true, forKey: "didOnboard")
+            appModel.route = .paywall
+        }
     }
 
     private func wipeLocalProductData(keepAthletePrefs: Bool) throws {

@@ -36,6 +36,10 @@ enum EngagementLines {
             + health(for: persona).prefix(3).map { $0 }
     }
 
+    static func bankCounts(persona: Persona.ID) -> (tips: Int, jokes: Int, health: Int) {
+        (tips(for: persona).count, jokes(for: persona).count, health(for: persona).count)
+    }
+
     private static func lines(persona: Persona.ID, bucket: Bucket) -> [String] {
         switch bucket {
         case .runningTip: return tips(for: persona)
@@ -53,6 +57,11 @@ enum EngagementLines {
                 "Cadence up a notch. Shorter steps, quicker feet, same effort.",
                 "Eyes ahead, not at your shoes. Drive from the hips and stay tall.",
                 "Land under your center. Don't reach. Pull the road under you.",
+                "Check the hands. Loose fists, elbows back, no wasted tension.",
+                "On the climb, shorten the stride and keep the effort controlled.",
+                "Let the feet turn over beneath you. Fast and compact beats long and heavy.",
+                "Run tall through the hips. Do not fold when the road gets hard.",
+                "Use the downhill, but keep the steps quick and land beneath your body.",
             ]
         case .southpaw, .whip:
             [
@@ -61,6 +70,11 @@ enum EngagementLines {
                 "Don't slap the ground. Kiss it and roll. Soft landings win late rounds.",
                 "Chin up, shoulders down. Looking tough starts with posture.",
                 "Shorten the stride a hair and pick up the tempo. Stay mean.",
+                "Loose hands kid. Save the squeeze for the finish, not every step.",
+                "On this rise, shorten up and keep punching the ground behind you.",
+                "Let those elbows swing back, champ. The legs will follow the rhythm.",
+                "Keep your feet underneath you. Reaching forward only wastes the round.",
+                "Downhill now, stay quick and light. Do not slam the brakes.",
             ]
         case .machine, .hardline:
             [
@@ -69,6 +83,11 @@ enum EngagementLines {
                 "Breathing protocol. Three in, two out. Lock the rhythm.",
                 "Footstrike under the mass. No overstride. Efficiency first.",
                 "Shoulders down. Jaw soft. Tension is stolen watts.",
+                "Arm path check. Drive backward, not across the torso.",
+                "Incline protocol. Shorten stride, preserve cadence, maintain effort.",
+                "Reduce vertical bounce. Send the energy forward.",
+                "Downhill control. Quick contacts, stable torso, no braking stride.",
+                "Core stable. Hips forward. Keep the chassis aligned.",
             ]
         case .preacher, .steady:
             [
@@ -77,6 +96,11 @@ enum EngagementLines {
                 "Find a cadence you could hum to. Then stay with it.",
                 "Look forward, not down. The path opens when you stand in it.",
                 "Light feet, long spine. Effort without thrashing.",
+                "Let the hands stay soft and the elbows drift behind you.",
+                "On the hill, make the stride smaller and keep the breath peaceful.",
+                "Feel the feet land beneath you, not far out in front.",
+                "Keep the hips gently forward. Tall posture makes room for breath.",
+                "Downhill, stay light and quick. Let gravity help without rushing you.",
             ]
         }
     }
@@ -95,6 +119,16 @@ enum EngagementLines {
                 "Your legs filed a grievance. Command rejected.",
                 "That pace is classified. Keep it away from the couch.",
                 "You paid for the whole road. Use it.",
+                "The treadmill asked for backup. You chose the entire outdoors.",
+                "Your alarm clock takes full credit for this run. Typical desk officer.",
+                "The finish line submitted a complaint. You are approaching too aggressively.",
+                "Your socks report difficult working conditions. Mission continues.",
+                "The road is long because shortcuts failed inspection.",
+                "Your watch wanted a quiet morning. Request denied.",
+                "Gravity is doing its job. You are still doing yours better.",
+                "The next lamp post looks nervous. Advance on it.",
+                "Your legs asked for a committee meeting. Motion carried without them.",
+                "This hill has terrible leadership. Take over.",
             ]
         case .southpaw, .whip:
             [
@@ -108,6 +142,16 @@ enum EngagementLines {
                 "Kid, sweat is just your body leaking applause.",
                 "Your watch says one more kilometre. I say it has excellent taste.",
                 "The couch misses you. Let it learn independence.",
+                "Kid, your shoelaces are the only things allowed to tie today.",
+                "The road tried a feint. Nice try. Keep coming forward.",
+                "Champ, your legs want a timeout. Wrong sport, keep moving.",
+                "That puddle saw you coming and immediately lowered its expectations.",
+                "Your watch is counting steps because it cannot throw punches.",
+                "The hill brought height to a foot fight. Bad strategy.",
+                "Kid, the finish line is playing hard to get. Chase it anyway.",
+                "Your lungs sent a strongly worded letter. I filed it under later.",
+                "The road has no corner stool. Good thing you do not need one.",
+                "Champ, even your shadow is struggling to keep up.",
             ]
         case .machine, .hardline:
             [
@@ -121,6 +165,16 @@ enum EngagementLines {
                 "System alert. You are making this look suspiciously possible.",
                 "Sarcasm battery full. Energy battery still operational.",
                 "Rest-day software attempted installation. Blocked.",
+                "Warning. Couch signal lost. Performance has improved.",
+                "Stride update installed successfully. Restart not required.",
+                "Hill detected. Confidence settings automatically increased.",
+                "Your shoes requested lower bandwidth. Request timed out.",
+                "Fatigue popup detected. Select continue forever.",
+                "Road resistance remains stubbornly analog. Apply legs.",
+                "System scan complete. Excuse files quarantined.",
+                "Finish line loading. Do not unplug the runner.",
+                "Comfort mode is unavailable in this region.",
+                "Your pace has exceeded the couch's processing capacity.",
             ]
         case .preacher, .steady:
             [
@@ -134,6 +188,16 @@ enum EngagementLines {
                 "Your shoes know the route. They're just pretending to need supervision.",
                 "The breeze is free air-conditioning. Luxury run.",
                 "You left the couch on read. Healthy boundaries.",
+                "The road says it is a long story. You brought running shoes.",
+                "Your watch is very supportive for something that only counts.",
+                "That hill is just the earth forgetting to stay flat.",
+                "Your shadow came along because it hates missing cardio.",
+                "The next tree has been waiting all morning to see you pass.",
+                "Your shoes are overqualified for sitting still.",
+                "A kilometre is just a thousand tiny opportunities to look dramatic.",
+                "The breeze heard you were warm and arrived underprepared.",
+                "Your legs are composing a complaint in very breathless handwriting.",
+                "You and the finish line are in a slow-burn romance. Keep going.",
             ]
         }
     }
@@ -152,6 +216,16 @@ enum EngagementLines {
                 "Loose shoulders save energy. Tension is not toughness.",
                 "Fuel longer runs before you feel empty. Late rescue is bad logistics.",
                 "Recovery starts now. Smooth form beats reckless speed.",
+                "Chest pain or unusual breathlessness means stop and get help. That is an order.",
+                "Dark urine later means you need more fluids. Correct it early.",
+                "Do not turn every run into a test. Easy effort builds durable fitness.",
+                "If your form breaks badly, reduce pace before the body collects the debt.",
+                "New pain that changes your stride is not weakness. Stop and assess it.",
+                "Long run protocol. Take carbohydrates before energy falls off a cliff.",
+                "Give hard sessions recovery space. Adaptation happens between missions.",
+                "In humidity, effort rises before pace shows it. Adjust the objective.",
+                "A gradual cooldown helps the system settle. Do not stop dead after the finish.",
+                "Repeated soreness in one spot needs attention, not another motivational speech.",
             ]
         case .southpaw, .whip:
             [
@@ -165,6 +239,16 @@ enum EngagementLines {
                 "Keep the jaw loose and hands soft. Save that energy for the legs.",
                 "Long run today? Carbs are corner support, not a character flaw.",
                 "Recovery pace is still training. Smart fighters do not brawl every round.",
+                "Chest pain or breathing that feels wrong ends the round. Get help, kid.",
+                "If pain changes your stride, step out of the fight and check it.",
+                "Humid day, champ. Judge the effort, not just the watch.",
+                "Take fuel before the legs go empty. Good corners work early.",
+                "Easy rounds build fighters too. You do not need a war every day.",
+                "Cool down after the bell. Let the heart settle before you park it.",
+                "One stubborn sore spot needs recovery and attention, not denial.",
+                "If your form falls apart, back the pace off and keep the movement clean.",
+                "Hard work needs sleep afterward. That is where the repair crew lives.",
+                "Dark urine later means more water, kid. Listen before the body shouts.",
             ]
         case .machine, .hardline:
             [
@@ -178,6 +262,16 @@ enum EngagementLines {
                 "Relax upper-body tension. Wasted force lowers efficiency.",
                 "Easy sessions build the system. Maximum output is not daily protocol.",
                 "Recovery input required. Fluids, food, and sleep complete the workout.",
+                "Chest pain or abnormal breathing detected. Stop activity and seek assistance.",
+                "Gait altered by pain. Terminate output and assess the fault.",
+                "Humidity raises thermal load. Reduce pace to preserve safe effort.",
+                "Carbohydrate input should precede depletion on extended sessions.",
+                "Low-intensity volume is productive data. Maximum mode is not required daily.",
+                "Cooldown protocol. Reduce gradually before returning to idle.",
+                "Persistent localized pain requires diagnosis, not an output override.",
+                "Form degradation increases cost. Lower pace and restore mechanics.",
+                "Adaptation cycle requires recovery time after high-load work.",
+                "Hydration status check later. Dark urine indicates insufficient fluid replacement.",
             ]
         case .preacher, .steady:
             [
@@ -191,6 +285,16 @@ enum EngagementLines {
                 "Let the shoulders fall away from the ears. Ease creates endurance.",
                 "An easy day is not a lesser day. It is where strength settles in.",
                 "Cool down gently after this. Your heart deserves a graceful landing.",
+                "Chest pain or breathing that feels unusual means stop and ask for help.",
+                "If pain changes the way you move, pause and care for it early.",
+                "Humidity asks more of the body. Let effort guide you more than pace.",
+                "On a long run, take energy before emptiness arrives.",
+                "Gentle miles are part of growth. Not every day must prove something.",
+                "Ease down slowly at the end and give the heart a calm return.",
+                "A sore place that keeps returning deserves rest and professional attention.",
+                "When form becomes strained, soften the pace and find clean movement again.",
+                "Strength settles during recovery. Leave room for sleep and stillness.",
+                "Notice hydration afterward. Very dark urine is a quiet request for more fluid.",
             ]
         }
     }

@@ -1,0 +1,31 @@
+{
+  "id": "run-1k-cost",
+  "name": "Cost Lab — exact 1 km",
+  "activity": "running",
+  "athlete": {
+    "age": 32,
+    "hrRest": 58,
+    "hrMax": 190,
+    "thresholdPaceSecPerKm": 330,
+    "weightKg": 72
+  },
+  "durationSec": 600,
+  "goal": { "distanceM": 1000 },
+  "segments": [
+    { "untilSec": 60, "effort": 0.58, "label": "settle" },
+    { "untilSec": 600, "effort": 0.70, "label": "steady 1 km" }
+  ],
+  "events": [
+    {
+      "id": "one-k-fade",
+      "atSec": 205,
+      "kind": "gradual_fade",
+      "rampSec": 35,
+      "effortFloor": 0.43,
+      "rescuable": true,
+      "rescueWindowSec": 45,
+      "recoverySec": 30,
+      "label": "controlled late-run fade"
+    }
+  ]
+}

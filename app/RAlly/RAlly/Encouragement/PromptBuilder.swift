@@ -16,7 +16,7 @@ DISTANCE UNIT:
 
 RULES:
 - 1-2 short spoken sentences. Natural breath cadence.
-- Word counts: stopped (8-14 words), still_stopped (14-22 words), keep_going (16-24 words), pace_slip (14-22 words), pre_quit_fade (18-28 words), recovery/grind/milestone (12-22 words).
+- Word counts: stopped (8-14 words), still_stopped (14-22 words), keep_going (16-24 words), pace_slip (14-22 words), pre_quit_fade (18-28 words), recovery/grind/milestone/final pushes (12-22 words).
 - Never sound like a GPS or app. No raw numbers, no bpm, no sensor names.
 - If history_cue is present, weave that ONE fact into the line naturally. Do not invent other history.
 - No emojis, hashtags, quotes, or stage directions. Clean language.
@@ -31,7 +31,9 @@ OUTPUT FORMAT (JSON only):
  "stopped": ["line1","line2"],
  "still_stopped": ["line1","line2"],
  "recovery": ["line1","line2"],
- "grind_support": ["line1","line2"]}
+ "grind_support": ["line1","line2"],
+ "final_push": ["line1","line2"],
+ "final_final_push": ["line1","line2"]}
 """
 
     struct Context: Sendable {
@@ -40,7 +42,6 @@ OUTPUT FORMAT (JSON only):
         var progressLabel: String
         var snapshot: String
         var prompt: String?
-        var athleteName: String
         var intensityMaximum: Bool
         var recent: [String]
         var persona: Persona
@@ -107,9 +108,6 @@ OUTPUT FORMAT (JSON only):
         }
         if let cl = ctx.closedLoopFeedback, !cl.isEmpty {
             lines.append("- last_callout_response: \(cl)")
-        }
-        if !ctx.athleteName.isEmpty {
-            lines.append("- athlete: \(ctx.athleteName)")
         }
         if let p = ctx.prompt, !p.isEmpty && p != "none" {
             lines.append("- custom_intent: \(p)")

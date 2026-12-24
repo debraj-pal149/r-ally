@@ -164,11 +164,17 @@ actor CloudTTSService {
 
     func synthesize(text: String, voiceId: String) async throws -> Data {
         try Task.checkCancellation()
+        let safeText = try await OutboundPrivacyGuard.shared.prepare(
+            text,
+            provider: .voiceGeneration,
+            requestType: .tts,
+            field: "spoken_text"
+        )
         let providers = Self.providerChain(fishKey: Self.fishAudioKey(), elevenKey: Self.elevenLabsKey())
         var lastError: Error = CloudTTSError.noAPIKey
         for provider in providers {
             guard provider != .appleFallback else { break }
-            do { return try await synthesize(text: text, voiceId: voiceId, provider: provider) }
+            do { return try await synthesize(text: safeText, voiceId: voiceId, provider: provider) }
             catch is CancellationError { throw CancellationError() }
             catch { lastError = error; await RunCostLedger.shared.fallback() }
         }

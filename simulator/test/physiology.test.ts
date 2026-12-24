@@ -13,6 +13,24 @@ describe("rng determinism", () => {
 });
 
 describe("physiology", () => {
+  it("ends the cost-lab run at exactly 1,000 metres", () => {
+    const scenario = loadScenario("run-1k-cost");
+    const rows = new ScenarioLoop({ scenario, seed: 42, timeScale: 1, rescuable: false }).runHeadless();
+    const finalDistance = rows.at(-1)?.samples.find((sample) => sample.k === "distanceM")?.x;
+    expect(finalDistance).toBe(1000);
+    expect(rows.length).toBeGreaterThan(300);
+    expect(rows.length).toBeLessThan(500);
+  });
+
+  it("includes route, grade, pace, cadence and heart-rate telemetry", () => {
+    const scenario = loadScenario("run-1k-cost");
+    const row = new ScenarioLoop({ scenario, seed: 42, timeScale: 1, rescuable: false }).runHeadless()[100];
+    const kinds = new Set(row.samples.map((sample) => sample.k));
+    for (const kind of ["latitude", "longitude", "altitudeM", "gradePercent", "paceSecPerKm", "cadenceSpm", "heartRateBpm", "distanceM"]) {
+      expect(kinds.has(kind as never)).toBe(true);
+    }
+  });
+
   it("HR approaches a high target with rise tau", () => {
     const rng = mulberry32(1);
     const state = initialState(DEFAULT_ATHLETE);

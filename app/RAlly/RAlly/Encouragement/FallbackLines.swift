@@ -68,13 +68,12 @@ enum FallbackLines {
         case .stillStopped, .paceSlip: 24
         case .keepGoing: 28
         case .preQuitFade: 32
-        case .recovery, .grindSupport, .finalPush, .milestone, .engagement: 24
+        case .recovery, .grindSupport, .finalPush, .finalFinalPush, .milestone, .engagement: 24
         }
     }
 
     private static func slot(_ raw: String, ctx: LineContext) -> String {
         var s = raw
-        s = s.replacingOccurrences(of: "{name}", with: ctx.name.isEmpty ? "champ" : ctx.name)
         let leftKm = remainingKm(ctx)
         s = s.replacingOccurrences(of: "{left}", with: leftKm)
         return s
@@ -162,6 +161,11 @@ enum FallbackLines {
                 "Bring it home champ. Last stretch, leave it all out here now",
                 "This is your bell. Take the house and finish like you mean every step",
             ]
+        case (.southpaw, .finalFinalPush):
+            [
+                "Last bell kid. Empty it now and take the finish with both hands",
+                "Nothing left after this champ. Close the distance and own the line",
+            ]
 
         case (.machine, .stopped):
             [
@@ -204,6 +208,11 @@ enum FallbackLines {
             [
                 "Finish like a champion. Empty the tank and take the last meters",
             ]
+        case (.machine, .finalFinalPush):
+            [
+                "Final protocol. Maximum output now. Finish with nothing held back",
+                "Ninety-eight percent complete. Empty the system and close",
+            ]
 
         case (.preacher, .stopped):
             [
@@ -242,6 +251,11 @@ enum FallbackLines {
         case (.preacher, .finalPush):
             [
                 "Finish the promise you made. Walk into the victory and complete what you started",
+            ]
+        case (.preacher, .finalFinalPush):
+            [
+                "The finish is here. Pour out everything and complete the promise",
+                "One final offering. Rise fully now and carry it across",
             ]
 
         case (.sarge, .stopped):
@@ -283,6 +297,11 @@ enum FallbackLines {
             [
                 "Sprint the last bit. Finish the objective clean and empty it now",
             ]
+        case (.sarge, .finalFinalPush):
+            [
+                "Final command. Empty the tank and cross that line now",
+                "Last two percent. Maximum drive. Finish the mission",
+            ]
 
         case (.steady, .stopped):
             [
@@ -322,6 +341,11 @@ enum FallbackLines {
             [
                 "Float it home with grace. Last minutes with calm strength, arrive whole",
             ]
+        case (.steady, .finalFinalPush):
+            [
+                "The line is here. Give it your last honest lift and arrive",
+                "One final breath of courage. Carry it all the way home",
+            ]
         case (.major, .stopped):
             [
                 "On your feet. Move now",
@@ -360,6 +384,11 @@ enum FallbackLines {
         case (.major, .finalPush):
             [
                 "Sprint the last bit. Finish the objective clean",
+            ]
+        case (.major, .finalFinalPush):
+            [
+                "Final order. Full drive now. Complete the objective",
+                "Last two percent. No reserve. Take the line",
             ]
 
         case (.whip, .stopped):
@@ -401,6 +430,11 @@ enum FallbackLines {
             [
                 "Bring it home. Last stretch. Leave nothing out here",
             ]
+        case (.whip, .finalFinalPush):
+            [
+                "Last bell. Empty it now and tear through that finish",
+                "Nothing held back. Take the line and own it",
+            ]
 
         case (.hardline, .stopped):
             [
@@ -440,6 +474,11 @@ enum FallbackLines {
         case (.hardline, .finalPush):
             [
                 "Finish like you own it. Empty the tank now",
+            ]
+        case (.hardline, .finalFinalPush):
+            [
+                "Final protocol. Maximum output. Finish with nothing left",
+                "Last two percent. Empty the engine and close",
             ]
 
         case (_, .milestone):

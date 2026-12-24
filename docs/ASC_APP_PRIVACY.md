@@ -22,8 +22,9 @@ Privacy Manifest in the binary: `app/RAlly/RAlly/PrivacyInfo.xcprivacy` (`NSPriv
 | **User ID** (Firebase uid) | Yes | No | App Functionality (sync), Analytics (Mixpanel when signed in) |
 | **Email address** | Yes | No | App Functionality (from Apple/Google if provided) |
 | **Name** | Yes | No | App Functionality (athlete / Profile display) |
-| **Other user content** | Yes | No | App Functionality — coach choice, rally-call text, settings, synced run summaries (stats, not precise GPS); coach lines may go to TTS; basic run facts may go to a run-report provider |
-| **Product interaction** | Yes (signed in) / install id when guest | No | Analytics (Mixpanel), App Functionality |
+| **Purchase history** | Yes | No | App Functionality — R·ALLY Evolve product and subscription entitlement status through Apple and RevenueCat |
+| **Other user content** | Yes | No | App Functionality — coach choice, sanitized rally-call text, settings, synced run summaries (stats, not precise GPS); final coach lines may go to voice generation; limited run context may go to AI text generation for live coaching and post-run reports |
+| **Product interaction** | Yes (account or install ID) | No | Analytics (Mixpanel), App Functionality |
 | **Device ID** | Yes | No | Analytics only (Mixpanel anonymous install id; not IDFA) |
 
 Do **not** declare unless you add them later: Contacts, Photos, Financial, Advertising Data, Sensitive Info.
@@ -39,10 +40,11 @@ Do **not** declare unless you add them later: Contacts, Photos, Financial, Adver
 
 ## Third-party partners (nutrition label partners)
 
-- **Apple** — Sign in with Apple, HealthKit (optional), App Store, on-device sensors  
+- **Apple** — Sign in with Apple, HealthKit (optional), App Store subscriptions, on-device sensors  
 - **Google** — Firebase Auth, Firestore (sign-in + sync), Google Sign-In  
+- **RevenueCat** — App Store subscription validation and entitlement events  
 - **Mixpanel** — product analytics (always on; not advertising tracking)  
-- **Voice / LLM providers** (when used) — e.g. Fish Audio, ElevenLabs, Anthropic for coach audio / report text  
+- **Voice / AI text-generation providers** (when used) — limited context for live coaching and reports; final spoken lines for audio
 - **Strava** — only if the user connects and uploads  
 
 Partners are declared via the data-type answers above, not a free-text vendor essay.
@@ -57,10 +59,13 @@ Partners are declared via the data-type answers above, not a free-text vendor es
 
 ## Notes for reviewers
 
-- Guest mode works with no account.  
+- An Apple or Google account is required before starting a run.  
+- Firebase stores protected free-run counters and access state; RevenueCat processes subscription entitlement events associated with the Firebase user ID.  
 - Delete profile is under Profile when signed in.  
 - Export history is on Profile.  
 - Precise GPS stays on device for maps/export; synced history is stats, not the full track.  
+- Name, email, account ID, precise coordinates, raw heart rate, age and weight are blocked from AI/voice payloads by an outbound privacy guard.
+- Custom rally calls are sanitized before storage/use; blocked requests record only structural diagnostics and never the prompt or detected value.
 - Privacy policy, terms, and support are linked from Corner.  
 - Product analytics: Mixpanel always on when configured; deletion requests for analytics tied to a signed-in account via email (see privacy policy).  
 

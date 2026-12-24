@@ -10,7 +10,7 @@ enum CoachRhythm {
 
     /// Tips / jokes / health while cruising. Frequent enough to feel present,
     /// still separated from any other line by the engagement gap.
-    static let engagementSec: Double = 80
+    static let engagementSec: Double = 60
     /// No engagement in the opening stretch.
     static let engagementWarmupSec: Double = 75
     /// Never stack engagement on top of another recent line.
@@ -29,5 +29,57 @@ enum CoachRhythm {
 
     static func restInterval(afterNagCount n: Int) -> Double {
         n < restNagEscalateMax ? restNagSec : restNagPlateauSec
+    }
+}
+
+/// How often the live coach speaks. Full is the current cadence.
+enum CoachLevel: String, CaseIterable, Identifiable, Sendable {
+    static let defaultsKey = "athlete.coachLevel"
+
+    case off
+    case half
+    case full
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .half: "Half"
+        case .full: "Full"
+        }
+    }
+
+    var percentLabel: String {
+        switch self {
+        case .off: "0%"
+        case .half: "50%"
+        case .full: "100%"
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case .off: "Distance splits only. The coach stays quiet between them."
+        case .half: "About half as often as Full. Splits still every unit."
+        case .full: "Current coaching. Pep talks, tips, and split callouts."
+        }
+    }
+
+    /// Half doubles the speaking gaps. Off does not use this scale.
+    var gapScale: Double {
+        self == .half ? 2 : 1
+    }
+
+    var coachingEnabled: Bool { self != .off }
+
+    static func load(defaults: UserDefaults = .standard) -> CoachLevel {
+        guard let raw = defaults.string(forKey: defaultsKey),
+              let level = CoachLevel(rawValue: raw) else { return .full }
+        return level
+    }
+
+    func save(defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.defaultsKey)
     }
 }

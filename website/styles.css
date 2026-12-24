@@ -12,6 +12,7 @@
   --yellow: #f5d76a;
   --cream: #f6f2f0;
   --ink: #141214;
+  --brand-wordmark-filter: none;
   --display: "Barlow Condensed", "Arial Narrow", sans-serif;
   --body: "Inter", system-ui, sans-serif;
 }
@@ -58,8 +59,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
   transition: height .25s ease, background .25s ease, backdrop-filter .25s ease;
 }
 .site-header.scrolled { height: 68px; background: rgba(10,7,8,.78); backdrop-filter: blur(20px) saturate(1.3); }
-.brand { display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 9px; background: var(--crimson); text-decoration: none; white-space: nowrap; box-shadow: 0 7px 22px rgba(121,14,29,.28); }
-.brand img { display: block; width: auto; height: 25px; }
+.brand { display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
+.brand img { display: block; width: auto; height: 34px; filter: var(--brand-wordmark-filter); }
 .site-header nav { display: flex; gap: 34px; }
 .site-header nav a { text-decoration: none; color: #d5ccce; font-size: 13px; }
 .site-header nav a:hover { color: #fff; }
@@ -305,10 +306,9 @@ footer > div { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 24px; }
 footer > div a { text-underline-offset: 4px; }
 footer > small { grid-column: 1 / -1; padding-top: 18px; border-top: 1px solid var(--line); }
 
-.legal-page { background: var(--cream); color: var(--ink); }
+.legal-page { --brand-wordmark-filter: invert(1) grayscale(1) contrast(1.25); background: var(--cream); color: var(--ink); }
 .legal-page .site-header { position: static; color: var(--ink); border-color: rgba(0,0,0,.1); }
 .legal-page .site-header.scrolled { height: 82px; background: transparent; backdrop-filter: none; }
-.legal-page .brand img { filter: none; }
 .legal-page .site-header nav a { color: #4f4749; }
 .legal-page .nav-download { border-color: rgba(0,0,0,.2); }
 .legal { max-width: 820px; margin: 0 auto; padding: 90px 24px 120px; }
@@ -321,7 +321,6 @@ footer > small { grid-column: 1 / -1; padding-top: 18px; border-top: 1px solid v
 .legal a { color: #9f1027; }
 .legal .plain-summary { border-left: 4px solid var(--crimson); padding: 18px 22px; background: #fff; font-weight: 500; }
 .legal-page footer { border-top: 1px solid rgba(0,0,0,.1); }
-.legal-page footer .brand img { filter: none; }
 
 @media (max-width: 800px) {
   .site-header {
@@ -330,8 +329,7 @@ footer > small { grid-column: 1 / -1; padding-top: 18px; border-top: 1px solid v
     padding-top: env(safe-area-inset-top);
   }
   .site-header nav { display: none; }
-  .brand { padding: 5px 8px; }
-  .brand img { height: 22px; }
+  .brand img { height: 30px; }
   .nav-download { padding: 10px 14px; font-size: 12px; }
   .hero {
     min-height: auto;

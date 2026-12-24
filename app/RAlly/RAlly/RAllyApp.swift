@@ -66,6 +66,10 @@ struct RootView: View {
                 WelcomeView()
             case .onboarding:
                 FirstRunFlow()
+            case .accessLoading:
+                AccessLoadingView()
+            case .paywall:
+                EvolvePaywallView()
             case .home:
                 MainTabView()
             case .live:
@@ -87,5 +91,22 @@ struct RootView: View {
         .onChange(of: model.appearanceMode) { _, mode in
             AppearanceMode.applyToWindows(mode)
         }
+    }
+}
+
+private struct AccessLoadingView: View {
+    var body: some View {
+        ZStack {
+            Atmosphere(intensity: 0.65)
+            VStack(spacing: 18) {
+                RallyBrandMark(height: 34)
+                ProgressView()
+                    .tint(Theme.ember)
+                Text("Checking your RALLY access…")
+                    .font(Theme.body(14))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .foregroundStyle(Theme.textPrimary)
     }
 }

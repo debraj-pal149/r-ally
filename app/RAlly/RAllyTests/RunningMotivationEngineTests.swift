@@ -60,6 +60,12 @@ final class RunningMotivationEngineTests: XCTestCase {
         XCTAssertEqual(milestone2, .overDistanceBonus)
     }
 
+    func testFinishPushThresholdsAreSeparate() {
+        XCTAssertEqual(EngineConstants.finalPushProgress, 0.92, accuracy: 0.0001)
+        XCTAssertEqual(EngineConstants.finalFinalPushProgress, 0.98, accuracy: 0.0001)
+        XCTAssertLessThan(EngineConstants.finalPushProgress, EngineConstants.finalFinalPushProgress)
+    }
+
     func testClosedLoopInterventionEvaluation() {
         let tracker = TelemetryTrendTracker()
         tracker.reset()
@@ -102,7 +108,6 @@ final class RunningMotivationEngineTests: XCTestCase {
             progressLabel: "3.2 km of 5.0 km (64%)",
             snapshot: "holding steady",
             prompt: "none",
-            athleteName: "Alex",
             intensityMaximum: false,
             recent: ["Keep your eyes up."],
             persona: persona,

@@ -3,6 +3,59 @@ import XCTest
 
 final class CoachHistoryAndUnitsTests: XCTestCase {
 
+    func testCoachLevelDefaultsToFullAndPersists() {
+        let suite = "rally.coachLevel.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(CoachLevel.load(defaults: defaults), .full)
+        CoachLevel.half.save(defaults: defaults)
+        XCTAssertEqual(CoachLevel.load(defaults: defaults), .half)
+        CoachLevel.off.save(defaults: defaults)
+        XCTAssertEqual(CoachLevel.load(defaults: defaults), .off)
+        XCTAssertFalse(CoachLevel.off.coachingEnabled)
+        XCTAssertEqual(CoachLevel.half.gapScale, 2)
+        XCTAssertEqual(CoachLevel.full.gapScale, 1)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testHalfCoachLevelDoublesKeepGoingGap() {
+        let policy = TriggerPolicy()
+        policy.reset(fadeShoutCap: 24)
+        policy.gapScale = 2
+        XCTAssertTrue(policy.allow(kind: .keepGoing, t: 50, warmupOver: true, goalDone: false))
+        policy.record(kind: .keepGoing, t: 50)
+        policy.noteSpeechEnded(t: 52)
+        let fullGap = CoachRhythm.keepGoingSec * 0.85
+        XCTAssertFalse(policy.allow(kind: .keepGoing, t: 50 + fullGap + 1, warmupOver: true, goalDone: false))
+        XCTAssertTrue(policy.allow(kind: .keepGoing, t: 50 + fullGap * 2 + 0.1, warmupOver: true, goalDone: false))
+    }
+
+    func testHalfCoachLevelDelaysTheNextKeepGoingShout() {
+        let engine = QuitRiskEngine()
+        engine.reset(activity: .running, maxHR: 190, sessionCap: 24)
+        engine.gapScale = 2
+        var keepGoingTimes: [TimeInterval] = []
+        for t in 0..<220 {
+            let tt = TimeInterval(t)
+            engine.ingest(MetricSample(kind: .speedMps, value: 3.2, timestamp: tt, source: .device))
+            engine.ingest(MetricSample(kind: .cadenceSpm, value: 170, timestamp: tt, source: .device))
+            let result = engine.tick(t: tt)
+            if result.trigger != nil {
+                engine.policy.noteSpeechEndedImmediate(t: tt)
+            }
+            if result.trigger == .keepGoing {
+                keepGoingTimes.append(tt)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(keepGoingTimes.count, 2)
+        for index in 1..<keepGoingTimes.count {
+            XCTAssertGreaterThanOrEqual(
+                keepGoingTimes[index] - keepGoingTimes[index - 1],
+                CoachRhythm.keepGoingSec * 2
+            )
+        }
+    }
+
     func testDistanceUnitNormalizerForcesKilometres() {
         let raw = "Beautiful ugly miles champ. Write this mile with purpose"
         let out = DistanceUnitNormalizer.normalize(raw, to: .kilometre)
@@ -36,7 +89,6 @@ final class CoachHistoryAndUnitsTests: XCTestCase {
             progressLabel: "1.0 km of 5.0 km (20%)",
             snapshot: "cruising",
             prompt: nil,
-            athleteName: "Deb",
             intensityMaximum: false,
             recent: [],
             persona: p,
@@ -151,7 +203,6 @@ final class CoachHistoryAndUnitsTests: XCTestCase {
             goal: .distance(meters: 5000),
             snapshot: "ok",
             prompt: nil,
-            name: "Deb",
             intensityMaximum: false,
             recent: [],
             persona: Persona.named(.southpaw),

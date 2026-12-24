@@ -7,7 +7,7 @@ struct RallyTimeline: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionLabel(text: "Rally moments")
+            SectionLabel(text: "R·ALLY moments")
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Path { p in

@@ -175,6 +175,7 @@ enum TriggerKind: String, Codable, CaseIterable, Sendable {
     case recovery
     case grindSupport = "grind_support"
     case finalPush = "final_push"
+    case finalFinalPush = "final_final_push"
     case milestone = "milestone"
     /// Rotating running tip / health tip / joke while cruising.
     case engagement = "engagement"

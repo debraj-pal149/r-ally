@@ -111,7 +111,7 @@ struct RunCoachOverlay: View {
     private func litStandIn(for focus: RunCoach.Focus, frame: CGRect) -> some View {
         switch focus {
         case .start:
-            Text("Let's Rally")
+            Text("Let's R·ALLY")
                 .font(Theme.display(20))
                 .textCase(.uppercase)
                 .tracking(1.5)

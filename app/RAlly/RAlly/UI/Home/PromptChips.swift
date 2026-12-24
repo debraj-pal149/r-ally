@@ -10,7 +10,7 @@ struct RallyCallSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("RALLY CALL")
+                Text("R·ALLY CALL")
                     .font(Theme.label(10))
                     .tracking(1.4)
                     .foregroundStyle(Theme.textSecondary)
@@ -137,7 +137,7 @@ struct RallyCallSection: View {
                 withAnimation(Theme.spring) { model.selectedPrompt = on ? nil : prompt }
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("YOUR RALLY CALL")
+                    Text("YOUR R·ALLY CALL")
                         .font(Theme.label(9, .bold))
                         .tracking(1.1)
                         .foregroundStyle(on ? Theme.emberSoft : Theme.textMuted)
@@ -162,7 +162,7 @@ struct RallyCallSection: View {
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Delete custom rally call")
+            .accessibilityLabel("Delete custom R·ALLY call")
         }
         .padding(12)
         .rallyRowFill(

@@ -7,7 +7,6 @@ struct LineContext: Sendable {
     var goal: WorkoutGoal
     var snapshot: String
     var prompt: String?
-    var name: String
     var intensityMaximum: Bool
     var recent: [String]
     var persona: Persona
@@ -31,6 +30,10 @@ final class LineCache {
     private var inflight = false
     /// If a pop wanted a refill while prefetch was in flight, run it next.
     private var pendingRefill: (ctx: LineContext, justSpoken: String?)? = nil
+    /// Workout elapsed time before which a billed Claude failure may retry.
+    private var billedBackoffUntil: TimeInterval = -1
+    private var thinkingOnlyFailures = 0
+    private var liveClaudeStopped = false
     private let client: AnthropicClient
     var llmOffline = false
 
@@ -39,10 +42,27 @@ final class LineCache {
         llmOffline = !client.isConfigured
     }
 
+    func resetForNewRun() {
+        lines = nil
+        generatedAt = -1
+        generatedDistance = 0
+        persona = nil
+        pendingRefill = nil
+        billedBackoffUntil = -1
+        thinkingOnlyFailures = 0
+        liveClaudeStopped = false
+        llmOffline = !client.isConfigured
+    }
+
+    private var canCallLiveClaude: Bool {
+        client.isConfigured && !liveClaudeStopped
+    }
+
     func maybePrefetch(ctx: LineContext, risk: Double) {
-        guard client.isConfigured else { return }
+        guard canCallLiveClaude else { return }
         if risk < 20, ctx.elapsed < EngineConstants.warmupSec + 30 { return }
         if inflight { return }
+        if ctx.elapsed < billedBackoffUntil { return }
         if let p = persona, p == ctx.persona.id, lines != nil {
             if ctx.elapsed - generatedAt < 240,
                abs(ctx.distanceM - generatedDistance) < 500 {
@@ -53,6 +73,11 @@ final class LineCache {
     }
 
     func pop(kind: TriggerKind, ctx: LineContext) -> (text: String, sourceLLM: Bool) {
+        // Engagement is deliberately local-only. It must not consume, invalidate,
+        // or refill the LLM batch when a tip, joke, or health line fires.
+        if kind == .engagement {
+            return (FallbackLines.line(kind: kind, ctx: ctx), false)
+        }
         let priors = rejectionPriors(for: ctx)
         if let lines {
             let arr = array(for: kind, in: lines)
@@ -77,7 +102,10 @@ final class LineCache {
         case .stopped: lines.stopped
         case .stillStopped: lines.still_stopped ?? lines.stopped
         case .recovery: lines.recovery ?? lines.grind_support
-        case .grindSupport, .finalPush, .milestone: lines.grind_support
+        case .grindSupport: lines.grind_support
+        case .finalPush: lines.final_push ?? lines.grind_support
+        case .finalFinalPush: lines.final_final_push ?? lines.final_push ?? lines.grind_support
+        case .milestone: lines.grind_support
         case .engagement: [] // static EngagementLines bank only
         }
     }
@@ -113,13 +141,23 @@ final class LineCache {
             var r = p.recovery ?? []
             r.removeAll { $0 == dropping }
             p.recovery = r
-        case .grindSupport, .finalPush, .milestone: p.grind_support.removeAll { $0 == dropping }
+        case .grindSupport, .milestone: p.grind_support.removeAll { $0 == dropping }
+        case .finalPush:
+            var f = p.final_push ?? []
+            f.removeAll { $0 == dropping }
+            p.final_push = f
+        case .finalFinalPush:
+            var f = p.final_final_push ?? []
+            f.removeAll { $0 == dropping }
+            p.final_final_push = f
         case .engagement: break
         }
         return p
     }
 
     private func requestRefill(ctx: LineContext, justSpoken: String?) {
+        guard canCallLiveClaude else { return }
+        if ctx.elapsed < billedBackoffUntil { return }
         if inflight {
             // Prefer the refill that knows what was just spoken.
             if pendingRefill == nil || justSpoken != nil {
@@ -131,7 +169,8 @@ final class LineCache {
     }
 
     private func startGenerate(ctx: LineContext, justSpoken: String?) {
-        guard client.isConfigured else { return }
+        guard canCallLiveClaude else { return }
+        guard ctx.elapsed >= billedBackoffUntil else { return }
         inflight = true
         var extra: [String] = []
         if let justSpoken { extra.append(justSpoken) }
@@ -147,18 +186,35 @@ final class LineCache {
                 self.inflight = false
                 if let pending = self.pendingRefill {
                     self.pendingRefill = nil
-                    self.startGenerate(ctx: pending.ctx, justSpoken: pending.justSpoken)
+                    if self.canCallLiveClaude, pending.ctx.elapsed >= self.billedBackoffUntil {
+                        self.startGenerate(ctx: pending.ctx, justSpoken: pending.justSpoken)
+                    }
                 }
             }
             do {
                 let generated = try await client.generate(system: sys, user: user)
                 self.lines = generated.lines
-                await RunCostLedger.shared.anthropic(input: generated.usage.input_tokens, output: generated.usage.output_tokens, function: .liveCoach)
+                await RunCostLedger.shared.anthropic(usage: generated.usage, function: .liveCoach)
                 self.generatedAt = ctx.elapsed
                 self.generatedDistance = ctx.distanceM
                 self.persona = ctx.persona.id
+                self.billedBackoffUntil = -1
                 self.llmOffline = false
             } catch {
+                let failure = AnthropicClient.classify(error)
+                let usage = (error as? AnthropicCallError)?.usage
+                if let usage {
+                    await RunCostLedger.shared.anthropic(usage: usage, function: .liveCoach)
+                    self.billedBackoffUntil = ctx.elapsed + EngineConstants.billedFailureBackoffSec
+                }
+                if (error as? AnthropicCallError)?.thinkingOnly == true {
+                    self.thinkingOnlyFailures += 1
+                    if self.thinkingOnlyFailures >= EngineConstants.thinkingOnlyFailureLimit {
+                        self.liveClaudeStopped = true
+                        self.pendingRefill = nil
+                    }
+                }
+                await RunCostLedger.shared.anthropicFailure(failure, function: .liveCoach)
                 self.llmOffline = true
             }
         }
@@ -176,7 +232,6 @@ final class LineCache {
             progressLabel: ctx.progressLabel,
             snapshot: ctx.snapshot,
             prompt: ctx.prompt,
-            athleteName: ctx.name,
             intensityMaximum: ctx.intensityMaximum,
             recent: recent,
             persona: ctx.persona,

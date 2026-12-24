@@ -45,6 +45,7 @@ export class ScenarioLoop {
   private timer: NodeJS.Timeout | null = null;
   private listeners = new Set<LoopListener>();
   private firedOnsets = new Set<string>();
+  private goalReached = false;
   active: ActiveEvent | null = null;
   rescuedIds = new Set<string>();
   adHocEvents: { id: string; kind: string; atSec: number; label: string }[] = [];
@@ -80,13 +81,14 @@ export class ScenarioLoop {
     this.rng = mulberry32(this.seed);
     this.state = initialState(resolveAthlete(this.scenario));
     this.firedOnsets.clear();
+    this.goalReached = false;
     this.active = null;
     this.rescuedIds.clear();
     this.adHocEvents = [];
   }
 
   start() {
-    if (this.t >= this.scenario.durationSec) this.reset();
+    if (this.hasEnded()) this.reset();
     this.running = true;
     this.paused = false;
     this.arm();
@@ -152,7 +154,7 @@ export class ScenarioLoop {
   /** Run to completion synchronously (export / tests). */
   runHeadless(): { t: number; samples: MetricsMsg["samples"]; effort: number; fatigue: number }[] {
     const rows = [];
-    while (this.t < this.scenario.durationSec) {
+    while (!this.hasEnded()) {
       rows.push(this.step(1));
     }
     return rows;
@@ -164,7 +166,7 @@ export class ScenarioLoop {
     this.timer = setInterval(() => {
       if (!this.running || this.paused) return;
       this.step(1);
-      if (this.t >= this.scenario.durationSec) {
+      if (this.hasEnded()) {
         this.running = false;
         this.stopTimer();
         this.emit({
@@ -228,6 +230,15 @@ export class ScenarioLoop {
       plannedRest: resolved.plannedRest,
     });
 
+    const goalDistance = this.scenario.goal?.distanceM;
+    if (goalDistance != null) {
+      const distance = result.samples.find((sample) => sample.k === "distanceM");
+      if (distance && distance.x >= goalDistance) {
+        distance.x = goalDistance;
+        this.goalReached = true;
+      }
+    }
+
     const metrics: MetricsMsg = {
       v: PROTOCOL_VERSION,
       type: "metrics",
@@ -254,6 +265,10 @@ export class ScenarioLoop {
     };
     this.t += dt;
     return snapshot;
+  }
+
+  private hasEnded(): boolean {
+    return this.goalReached || this.t >= this.scenario.durationSec;
   }
 
   private emitGround(eventId: string, kind: GroundTruthMsg["kind"], label: string) {

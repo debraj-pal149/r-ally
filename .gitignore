@@ -59,6 +59,7 @@ yarn-error.log*
 
 # Eval artifacts (generated)
 eval-reports/
+simulator/.cost-lab/
 
 # IDE / agent
 .idea/

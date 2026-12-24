@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
@@ -8,6 +9,15 @@ struct HomeView: View {
     @AppStorage(RunCoach.stepKey) private var dayCoachStep = 0
     @State private var scrollTarget: String?
     @State private var homeTagline = HomeTaglineRotation.current()
+    @StateObject private var appleWatch = AppleWatchConnectionManager.shared
+    @State private var showAppleWatchSetup = false
+    @State private var showAppleWatchStart = false
+    @State private var access = AccessController.shared
+    @State private var startError: String?
+    @State private var calendarScrollOffset: CGFloat = 0
+    @State private var calendarRestOffset: CGFloat = 0
+    @State private var calendarSettled = false
+    @State private var calendarHeaderHidden = false
     private let taglineRefreshTimer = Timer.publish(
         every: TimeInterval(HomeTaglineConfig.rotationCheckIntervalSeconds),
         on: .main,
@@ -21,7 +31,7 @@ struct HomeView: View {
     /// Extra air above the system tab bar safe area.
     private let chromeReserve: CGFloat = 16
     /// Intentional glimpse of the next section above the floating glass tab bar.
-    private let foldPeek: CGFloat = 28
+    private let foldPeek: CGFloat = 16
 
     var body: some View {
         ZStack {
@@ -39,34 +49,66 @@ struct HomeView: View {
                 let firstViewportH = max(520, geo.size.height - chromeReserve - foldPeek)
 
                 ScrollViewReader { proxy in
-                    ScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            // —— First viewport: brand · air · hero · card · CTA ——
-                            firstViewport(height: firstViewportH)
-
-                            // —— Below the fold (peek sits above tab chrome) ——
-                            VStack(alignment: .leading, spacing: 16) {
-                                RallyCallSection(showCustomRow: true)
-                                    .id("rallyCall")
-
-                                PersonaPicker(preview: true, source: "home", style: .list)
-                                    .id("coaches")
-
-                                if let last = liveSessions.first {
-                                    lastCard(last)
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 0) {
+                        brandMark
+                            .padding(.top, 8)
                             .padding(.horizontal, 22)
-                            .padding(.top, 14)
-                            .padding(.bottom, chromeReserve + 24)
+
+                        HomeRunCalendarView.weekdayHeader
+                            .padding(.horizontal, 22)
+                            .padding(.top, 18)
+                            .opacity(calendarHeaderHidden ? 0 : 1)
+                            .frame(height: calendarHeaderHidden ? 0 : nil)
+                            .clipped()
+
+                        ScrollView(showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                HomeCalendarScrollController(
+                                    restOffset: calendarRestOffset,
+                                    enabled: calendarSettled && !liveSessions.isEmpty
+                                ) { offset in
+                                    if !calendarSettled {
+                                        calendarScrollOffset = offset
+                                    }
+                                    let hideHeader = calendarSettled && offset > calendarRestOffset + 24
+                                    if hideHeader != calendarHeaderHidden {
+                                        calendarHeaderHidden = hideHeader
+                                    }
+                                }
+                                .frame(height: 0)
+
+                                firstViewport(height: firstViewportH)
+
+                                VStack(alignment: .leading, spacing: 16) {
+                                    RallyCallSection(showCustomRow: true)
+                                        .id("rallyCall")
+
+                                    PersonaPicker(preview: true, source: "home", style: .list)
+                                        .id("coaches")
+
+                                    if let last = liveSessions.first {
+                                        lastCard(last)
+                                    }
+                                }
+                                .padding(.horizontal, 22)
+                                .padding(.top, 14)
+                                .padding(.bottom, chromeReserve + 24)
+                            }
                         }
-                    }
-                    .onChange(of: scrollTarget) { _, target in
-                        guard let target else { return }
-                        withAnimation(Theme.spring) {
-                            proxy.scrollTo(target, anchor: .top)
+                        .onAppear {
+                            settleCalendar(using: proxy)
                         }
-                        scrollTarget = nil
+                        .onChange(of: liveSessions.count) { _, _ in
+                            settleCalendar(using: proxy)
+                        }
+                        .onChange(of: scrollTarget) { _, target in
+                            guard let target else { return }
+                            withAnimation(Theme.spring) {
+                                proxy.scrollTo(target, anchor: .top)
+                            }
+                            scrollTarget = nil
+                        }
+                        .opacity(calendarSettled || liveSessions.isEmpty ? 1 : 0)
                     }
                 }
             }
@@ -89,6 +131,44 @@ struct HomeView: View {
         .onReceive(taglineRefreshTimer) { now in refreshTagline(now: now) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             refreshTagline()
+            appleWatch.refresh()
+        }
+        .sheet(isPresented: $showAppleWatchSetup) { AppleWatchSetupSheet() }
+        .sheet(isPresented: $showAppleWatchStart) {
+            AppleWatchStartSheet(
+                retry: startWithAppleWatch,
+                cancel: {
+                    appleWatch.resetWorkoutState()
+                    showAppleWatchStart = false
+                    Task { await access.cancelAuthorizedRun() }
+                }
+            )
+        }
+        .alert("RALLY", isPresented: Binding(
+            get: { startError != nil },
+            set: { if !$0 { startError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(startError ?? "")
+        }
+    }
+
+    private func settleCalendar(using proxy: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            proxy.scrollTo("calendar.rest", anchor: .top)
+            Task { @MainActor in
+                for _ in 0..<12 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if calendarScrollOffset > 1 {
+                        calendarRestOffset = calendarScrollOffset
+                        calendarSettled = true
+                        return
+                    }
+                }
+                calendarRestOffset = calendarScrollOffset
+                calendarSettled = true
+            }
         }
     }
 
@@ -96,11 +176,15 @@ struct HomeView: View {
 
     private func firstViewport(height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            brandMark
-                .padding(.top, 8)
+            HomeRunCalendarView(
+                sessions: liveSessions,
+                onOpenSession: { session in
+                    model.route = .summary(session)
+                }
+            )
+            .padding(.top, 10)
 
-            // Big intentional air between R · A L L Y and the street line
-            Spacer(minLength: 72)
+            Spacer(minLength: 36)
 
             VStack(alignment: .leading, spacing: 0) {
                 hero
@@ -122,16 +206,15 @@ struct HomeView: View {
             }
 
             // Leave a thin strip so Rally call peeks under the fold
-            Spacer(minLength: 8)
-                .frame(maxHeight: 14)
+            Spacer(minLength: 6)
+                .frame(maxHeight: 6)
         }
         .padding(.horizontal, 22)
-        .frame(height: height, alignment: .top)
-        .clipped()
+        .frame(minHeight: height, alignment: .top)
     }
 
     private var brandMark: some View {
-        RallyBrandMark(height: 23)
+        RallyBrandMark(height: 28)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -272,15 +355,52 @@ struct HomeView: View {
     }
 
     private var startCTA: some View {
-        Button("Let's Rally") {
+        Button("Let's R·ALLY") {
             Haptics.heavy()
-            model.startWorkout()
+            Task { await authorizeAndStart() }
         }
         .buttonStyle(RallyButtonStyle())
-        .accessibilityHint("Starts the run with phone sensors")
+        .accessibilityHint(appleWatch.isEnabled ? "Starts the run on Apple Watch" : "Starts the run with phone sensors")
         .opacity(dayCoachPending && dayCoachStep == 0 ? 0 : 1)
         .allowsHitTesting(!(dayCoachPending && dayCoachStep == 0))
         .runCoachAnchor(.start)
+    }
+
+    private func authorizeAndStart() async {
+        do {
+            _ = try await access.authorizeRun()
+            if appleWatch.isEnabled {
+                appleWatch.refresh()
+                if appleWatch.isInstalled {
+                    startWithAppleWatch()
+                } else {
+                    await access.cancelAuthorizedRun()
+                    showAppleWatchSetup = true
+                }
+            } else {
+                model.startWorkout()
+            }
+        } catch AccessError.freeRunsExhausted {
+            model.route = .paywall
+        } catch {
+            startError = error.localizedDescription
+        }
+    }
+
+    private func startWithAppleWatch() {
+        appleWatch.resetWorkoutState()
+        showAppleWatchStart = true
+        Task {
+            let started = await appleWatch.startWorkout()
+            guard started else {
+                await access.cancelAuthorizedRun()
+                return
+            }
+            Haptics.success()
+            try? await Task.sleep(for: .milliseconds(700))
+            showAppleWatchStart = false
+            model.startWorkout()
+        }
     }
 
     // MARK: - Distance
@@ -335,7 +455,7 @@ struct HomeView: View {
         HStack(spacing: 10) {
             Image(systemName: "waveform")
                 .foregroundStyle(Theme.warn)
-            Text("Built-in lines tonight. LLM is offline.")
+            Text("AI coaching is temporarily unavailable. Built-in lines are ready.")
                 .font(Theme.body(13, .medium))
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -374,6 +494,93 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .foregroundStyle(Theme.textPrimary)
         .accessibilityLabel("Last fight, \(last.activity.title), \(last.rallyCount) rallies")
+    }
+}
+private struct AppleWatchStartSheet: View {
+    @StateObject private var appleWatch = AppleWatchConnectionManager.shared
+    let retry: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            Atmosphere(intensity: 0.4)
+            VStack(spacing: 18) {
+                statusIcon
+                VStack(spacing: 7) {
+                    Text(title)
+                        .font(Theme.headline(22, .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text(message)
+                        .font(Theme.body(13))
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if case .failed = appleWatch.workoutState {
+                    VStack(spacing: 9) {
+                        Button("Try Again", action: retry)
+                            .buttonStyle(RallyButtonStyle())
+                        Button("Cancel", action: cancel)
+                            .font(Theme.label(13, .bold))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(26)
+        }
+        .presentationDetents([.height(300)])
+        .interactiveDismissDisabled(appleWatch.workoutState == .starting)
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        ZStack {
+            Circle()
+                .fill(iconColor.opacity(0.13))
+                .frame(width: 64, height: 64)
+            if appleWatch.workoutState == .starting || appleWatch.workoutState == .idle {
+                ProgressView().tint(Theme.ember).scaleEffect(1.15)
+            } else {
+                Image(systemName: iconName)
+                    .font(.system(size: 25, weight: .bold))
+                    .foregroundStyle(iconColor)
+            }
+        }
+    }
+
+    private var title: String {
+        switch appleWatch.workoutState {
+        case .idle, .starting: "Starting on Apple Watch…"
+        case .live: "Apple Watch Live"
+        case .failed: "Couldn’t start Apple Watch"
+        }
+    }
+
+    private var message: String {
+        switch appleWatch.workoutState {
+        case .idle, .starting: "Keep your Watch unlocked and nearby."
+        case .live: "R·ALLY is using your Watch for workout measurements."
+        case .failed: "Make sure your Watch is unlocked, being worn and near your iPhone, then try again."
+        }
+    }
+
+    private var iconName: String {
+        switch appleWatch.workoutState {
+        case .live: "checkmark"
+        case .failed: "exclamationmark"
+        default: "applewatch"
+        }
+    }
+
+    private var iconColor: Color {
+        switch appleWatch.workoutState {
+        case .live: Theme.pulse
+        case .failed: Theme.ember
+        default: Theme.ember
+        }
     }
 }
 

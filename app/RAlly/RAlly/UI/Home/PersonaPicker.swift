@@ -58,6 +58,7 @@ struct PersonaPicker: View {
             ForEach(Persona.all) { p in
                 listRow(p)
             }
+            CoachLevelPicker(topPadding: 18)
         }
         .padding(.top, 8)
     }
@@ -183,5 +184,61 @@ struct PersonaPicker: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(p.name). \(p.tagline)")
         .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+}
+
+struct CoachLevelPicker: View {
+    @Environment(AppModel.self) private var model
+    var topPadding: CGFloat = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionLabel(text: "How much coaching")
+            HStack(spacing: 8) {
+                ForEach(CoachLevel.allCases) { level in
+                    let on = model.coachLevel == level
+                    Button {
+                        Haptics.selection()
+                        withAnimation(Theme.spring) {
+                            model.coachLevel = level
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(level.title.uppercased())
+                                .font(Theme.label(11, .bold))
+                                .tracking(0.8)
+                            Text(level.percentLabel)
+                                .font(Theme.label(10, .bold))
+                        }
+                        .foregroundStyle(on ? Theme.onAccent : Theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background {
+                            if on {
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Theme.ember, Theme.emberDeep],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                            } else {
+                                Capsule()
+                                    .fill(Theme.surfaceRaised.opacity(0.55))
+                                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(level.title) coaching, \(level.percentLabel)")
+                    .accessibilityAddTraits(on ? [.isSelected] : [])
+                }
+            }
+            Text(model.coachLevel.caption)
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, topPadding)
     }
 }

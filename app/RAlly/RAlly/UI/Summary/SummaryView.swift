@@ -9,6 +9,8 @@ struct SummaryView: View {
     @State private var selected: RallyMomentRecord?
     @State private var stravaMsg: String?
     @State private var didPersist = false
+    @State private var access = AccessController.shared
+    @State private var isFinalizingAccess = false
 
     var body: some View {
         ZStack {
@@ -123,9 +125,12 @@ struct SummaryView: View {
             Button("Done") {
                 Haptics.success()
                 persistSessionIfNeeded()
-                model.route = .home
+                let showPaywall = access.shouldPresentPaywallAfterSummary
+                access.shouldPresentPaywallAfterSummary = false
+                model.route = showPaywall ? .paywall : .home
             }
             .buttonStyle(RallyButtonStyle())
+            .disabled(isFinalizingAccess)
             .padding(.horizontal, 22)
             .padding(.top, 10)
             .padding(.bottom, 6)
@@ -138,13 +143,28 @@ struct SummaryView: View {
         .navigationBarHidden(true)
         // Persist as soon as summary appears so a kill/background before Done
         // does not drop the run from Activity history.
-        .onAppear { persistSessionIfNeeded() }
+        .onAppear {
+            persistSessionIfNeeded()
+            isFinalizingAccess = true
+            Task {
+                await access.completeRun(workoutID: record.id)
+                isFinalizingAccess = false
+            }
+        }
         .onChange(of: model.latestReport?.headline) { _, _ in
             try? ctx.save()
+        }
+        .alert("One free run left", isPresented: Bindable(access).showNinthRunWarning) {
+            Button("Got it", role: .cancel) {
+                access.showNinthRunWarning = false
+            }
+        } message: {
+            Text("Your next run is still free. After that, choose RALLY Evolve to keep running.")
         }
     }
 
     private func persistSessionIfNeeded() {
+        guard !CostLabRuntime.enabled else { return }
         guard !didPersist else { return }
         didPersist = true
         record.updatedAt = Date()

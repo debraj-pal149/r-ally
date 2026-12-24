@@ -10,6 +10,8 @@ struct CoachShareControls: View {
     var report: CoachFieldReport
     var persona: Persona
 
+    @Environment(\.colorScheme) private var colorScheme
+
     @State private var shareImage: UIImage?
     @State private var isRendering = false
     @State private var sharePayload: SharePayload?
@@ -57,9 +59,15 @@ struct CoachShareControls: View {
         isRendering = true
         errorText = nil
         defer { isRendering = false }
-        let theme = ShareStoryTheme.forRun(startedAt: record.startedAt) == .day ? "day" : "night"
+        let cardTheme = ShareStoryTheme.forColorScheme(colorScheme)
+        let theme = cardTheme.rawValue
         let message = ShareStoryCopy.message(record: record, report: report, persona: persona)
-        if let image = await ShareStoryRenderer.renderImage(record: record, report: report, persona: persona) {
+        if let image = await ShareStoryRenderer.renderImage(
+            record: record,
+            report: report,
+            persona: persona,
+            theme: cardTheme
+        ) {
             shareImage = image
             // Share both. Destinations that accept captions (WhatsApp, Messages,
             // Mail, etc.) receive the copy alongside the high-resolution image.

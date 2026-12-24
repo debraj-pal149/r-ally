@@ -23,6 +23,7 @@ final class QuitRiskEngine {
     private var lowTicks = 0
     private var lastOutput: Double = 0
     private var goalDone = false
+    private var finalFinalPushReady = false
 
     private var paceSlipSince: TimeInterval?
     private var lastKeepGoingT: TimeInterval = -10_000
@@ -39,6 +40,10 @@ final class QuitRiskEngine {
 
     var adapter: any ActivityAdapter = RunningAdapter()
     var activity: ActivityKind = .running
+    /// 1 is Full. 2 is Half. Survives `reset` so a new run keeps the chosen level.
+    var gapScale: Double = 1 {
+        didSet { policy.gapScale = gapScale }
+    }
 
     func reset(activity: ActivityKind, maxHR: Double, sessionCap: Int) {
         self.activity = activity
@@ -53,6 +58,7 @@ final class QuitRiskEngine {
         lowTicks = 0
         lastOutput = 0
         goalDone = false
+        finalFinalPushReady = false
         paceSlipSince = nil
         lastKeepGoingT = -10_000
         lastEngagementT = -10_000
@@ -62,7 +68,10 @@ final class QuitRiskEngine {
         clearFollowUp()
     }
 
-    func setGoalDone(_ done: Bool) { goalDone = done }
+    func setGoalProgress(_ progress: Double) {
+        goalDone = progress >= EngineConstants.finalPushProgress
+        finalFinalPushReady = progress >= EngineConstants.finalFinalPushProgress
+    }
 
     func ingest(_ sample: MetricSample) {
         store.ingest(sample)
@@ -122,6 +131,9 @@ final class QuitRiskEngine {
             } else if features.grind > 0.55, features.outputDrop < 0.08,
                       policy.allow(kind: .grindSupport, t: t, warmupOver: t >= EngineConstants.warmupSec, goalDone: goalDone) {
                 trigger = .grindSupport
+            } else if finalFinalPushReady,
+                      policy.allow(kind: .finalFinalPush, t: t, warmupOver: true, goalDone: true) {
+                trigger = .finalFinalPush
             } else if goalDone,
                       policy.allow(kind: .finalPush, t: t, warmupOver: true, goalDone: true) {
                 trigger = .finalPush
@@ -204,14 +216,14 @@ final class QuitRiskEngine {
             return nil
         }
 
-        if t - lastRestNagT >= CoachRhythm.restInterval(afterNagCount: restNagCount) {
+        if t - lastRestNagT >= CoachRhythm.restInterval(afterNagCount: restNagCount) * gapScale {
             if policy.allow(kind: .stillStopped, t: t, warmupOver: true, goalDone: goalDone) {
                 return .stillStopped
             }
         }
 
         if followUpArmed, !stillStoppedFired,
-           t - followUpAt >= EngineConstants.stillStoppedAfterSec,
+           t - followUpAt >= EngineConstants.stillStoppedAfterSec * gapScale,
            ch.output < EngineConstants.stopFraction * max(followUpBase, snap.baseOut, EngineConstants.epsilon) {
             if policy.allow(kind: .stillStopped, t: t, warmupOver: true, goalDone: goalDone) {
                 return .stillStopped
@@ -243,7 +255,7 @@ final class QuitRiskEngine {
         guard locomotion == .moving else { return nil }
         guard t >= EngineConstants.warmupSec, !goalDone else { return nil }
         guard features.outputDrop < EngineConstants.paceSlipDrop * 0.85 else { return nil }
-        guard t - lastKeepGoingT >= EngineConstants.keepGoingSec else { return nil }
+        guard t - lastKeepGoingT >= EngineConstants.keepGoingSec * gapScale else { return nil }
         if policy.allow(kind: .keepGoing, t: t, warmupOver: true, goalDone: goalDone) {
             return .keepGoing
         }
@@ -255,11 +267,11 @@ final class QuitRiskEngine {
         guard locomotion == .moving, state == .cruising else { return nil }
         guard t >= CoachRhythm.engagementWarmupSec, !goalDone else { return nil }
         guard features.outputDrop < EngineConstants.paceSlipDrop * 0.85 else { return nil }
-        guard t - lastEngagementT >= CoachRhythm.engagementSec else { return nil }
+        guard t - lastEngagementT >= CoachRhythm.engagementSec * gapScale else { return nil }
         // Don't stack on a recent fade / stop / grind shout.
         if let last = policy.lastRecordedKind,
-           [.preQuitFade, .paceSlip, .stopped, .stillStopped, .grindSupport, .finalPush].contains(last),
-           policy.secondsSinceLastSpoken(t) < CoachRhythm.engagementMinGapAfterAnyLineSec {
+           [.preQuitFade, .paceSlip, .stopped, .stillStopped, .grindSupport, .finalPush, .finalFinalPush].contains(last),
+           policy.secondsSinceLastSpoken(t) < CoachRhythm.engagementMinGapAfterAnyLineSec * gapScale {
             return nil
         }
         if policy.allow(kind: .engagement, t: t, warmupOver: true, goalDone: goalDone) {

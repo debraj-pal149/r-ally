@@ -10,11 +10,23 @@ import CoreMotion
 enum AppRoute: Equatable {
     case welcome
     case onboarding
+    case accessLoading
+    case paywall
     case home
     case live
     case summary(WorkoutSessionRecord)
     case history
     case settings
+}
+
+enum CostLabRuntime {
+    static var enabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("--cost-lab")
+        #else
+        false
+        #endif
+    }
 }
 
 enum RunSetupPreferences {
@@ -37,7 +49,9 @@ enum RunSetupPreferences {
         guard let value = defaults.string(forKey: selectedPromptKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !value.isEmpty else { return nil }
-        return value
+        let sanitized = OutboundPrivacyGuard.sanitizeCustomIntent(value)
+        if sanitized != value { defaults.set(sanitized, forKey: selectedPromptKey) }
+        return sanitized.isEmpty ? nil : sanitized
     }
 
     static func saveSelectedPrompt(_ prompt: String?, defaults: UserDefaults = .standard) {
@@ -50,10 +64,13 @@ enum RunSetupPreferences {
     }
 
     static func loadCustomPrompts(defaults: UserDefaults = .standard) -> [String] {
-        (defaults.stringArray(forKey: customPromptsKey) ?? [])
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let original = defaults.stringArray(forKey: customPromptsKey) ?? []
+        let sanitized = original
+            .map(OutboundPrivacyGuard.sanitizeCustomIntent)
             .filter { !$0.isEmpty }
             .uniqued()
+        if sanitized != original { defaults.set(sanitized, forKey: customPromptsKey) }
+        return sanitized
     }
 
     static func saveCustomPrompts(_ prompts: [String], defaults: UserDefaults = .standard) {
@@ -103,16 +120,18 @@ final class AppModel {
             runnerLevel = level
         }
             speech.voiceId = persona.voiceId
-            RunSetupPreferences.savePersona(persona)
-            UserDefaults.standard.set(persona.voiceId, forKey: "coach.voiceId")
+            if !CostLabRuntime.enabled {
+                RunSetupPreferences.savePersona(persona)
+                UserDefaults.standard.set(persona.voiceId, forKey: "coach.voiceId")
+            }
         }
     }
     var activity: ActivityKind = .running
     var goal: WorkoutGoal = RunSetupPreferences.loadGoal() {
-        didSet { RunSetupPreferences.saveGoal(goal) }
+        didSet { if !CostLabRuntime.enabled { RunSetupPreferences.saveGoal(goal) } }
     }
     var selectedPrompt: String? = RunSetupPreferences.loadSelectedPrompt() {
-        didSet { RunSetupPreferences.saveSelectedPrompt(selectedPrompt) }
+        didSet { if !CostLabRuntime.enabled { RunSetupPreferences.saveSelectedPrompt(selectedPrompt) } }
     }
     var customPrompt: String = ""
     var customPrompts: [String] = RunSetupPreferences.loadCustomPrompts()
@@ -170,6 +189,14 @@ final class AppModel {
         }
     }
 
+    var coachLevel: CoachLevel = CoachLevel.load() {
+        didSet {
+            guard coachLevel != oldValue else { return }
+            coachLevel.save()
+            applyCoachLevel()
+        }
+    }
+
     let engine = QuitRiskEngine()
     let calorieEstimator = CalorieEstimator()
     let trendTracker = TelemetryTrendTracker()
@@ -180,7 +207,7 @@ final class AppModel {
     var appearanceMode: AppearanceMode = AppearanceMode.load() {
         didSet {
             guard appearanceMode != oldValue else { return }
-            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ui.appearance")
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: AppearanceMode.defaultsKey)
             AppearanceMode.applyToWindows(appearanceMode)
             // Enqueue immediately so a cloud profile snapshot cannot snap appearance back.
             SyncRecorder.profileChanged()
@@ -193,6 +220,7 @@ final class AppModel {
     let speech = SpeechEngine()
     let ble = BLEHeartRateDataSource()
     let universalBle = UniversalBLEDataSource()
+    let appleWatch = WatchConnectivitySource()
     let health = HealthKitDataSource()
     let strava = StravaClient()
     let hkWriter = HealthKitWriter()
@@ -208,6 +236,8 @@ final class AppModel {
     private var activeClock = ActiveWorkoutClock()
     /// Guards against sim scenario-end + End button double-finishing one session.
     private var isEndingWorkout = false
+    private var costLabCoachingEnabled = true
+    private var lastCostLabUpdateT: TimeInterval = -1
     /// Running mean of HR samples this session (for summary avgHR).
     private var hrSum: Double = 0
     private var hrCount: Int = 0
@@ -250,6 +280,7 @@ final class AppModel {
         }
         athleteHistory = AthleteHistoryBuilder.loadPersisted()
         distanceUnit = DistanceUnit.detect()
+        applyCoachLevel()
         ble.onDevices = { [weak self] list in
             Task { @MainActor in
                 self?.bleDevices = list.map { (id: $0.0, name: $0.1) }
@@ -257,9 +288,10 @@ final class AppModel {
         }
     }
 
-    /// Welcome → setup → home. Returning users with `didOnboard` skip both.
+    /// Returning users wait for the server-authoritative allowance and
+    /// subscription check before home or the paywall is shown.
     static func initialRoute(didOnboard: Bool) -> AppRoute {
-        if didOnboard { return .home }
+        if didOnboard { return .accessLoading }
         if UserDefaults.standard.bool(forKey: AccountKeys.welcomeSeen) { return .onboarding }
         return .welcome
     }
@@ -283,7 +315,7 @@ final class AppModel {
         UserDefaults.standard.set(sourceKind.rawValue, forKey: "source.kind")
         if let hrMaxOverride { UserDefaults.standard.set(hrMaxOverride, forKey: "athlete.hrMax") }
         UserDefaults.standard.set(voiceId, forKey: "coach.voiceId")
-        UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ui.appearance")
+        UserDefaults.standard.set(appearanceMode.rawValue, forKey: AppearanceMode.defaultsKey)
         if touchSync {
             SyncRecorder.profileChanged()
         }
@@ -316,6 +348,10 @@ final class AppModel {
         return granted
     }
 
+    func applyCoachLevel() {
+        engine.gapScale = coachLevel.gapScale
+    }
+
     func selectPersona(_ next: Persona, source: String) {
         let previous = persona.id.rawValue
         guard persona.id != next.id else { return }
@@ -326,7 +362,7 @@ final class AppModel {
     }
 
     func saveCustomPrompt(_ raw: String) {
-        let prompt = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = OutboundPrivacyGuard.sanitizeCustomIntent(raw)
         guard !prompt.isEmpty else { return }
         if !customPrompts.contains(prompt) {
             customPrompts.append(prompt)
@@ -369,6 +405,7 @@ final class AppModel {
         #endif
         if !activity.isShipped, sourceKind == .device { activity = .running }
         engine.reset(activity: activity, maxHR: hrMax, sessionCap: sessionCap)
+        applyCoachLevel()
         calorieEstimator.reset()
         isEndingWorkout = false
         hrSum = 0
@@ -395,9 +432,11 @@ final class AppModel {
         didFireOpeningPush = false
         lastHistoryCueKey = nil
         engagementLineCount = 0
+        lastCostLabUpdateT = -1
         distanceUnit = DistanceUnit.detect()
-        athleteHistory = AthleteHistoryBuilder.loadPersisted()
+        athleteHistory = CostLabRuntime.enabled ? AthleteHistoryCard() : AthleteHistoryBuilder.loadPersisted()
         LifetimePromptMemory.shared.beginRun()
+        cache.resetForNewRun()
         trendTracker.previousWorkoutMaxDistanceM = max(athleteHistory.previousQuitDistanceM, athleteHistory.longestDistanceM)
         trendTracker.thirtyDayFastestPace = athleteHistory.thirtyDayBestPaceSecPerKm > 0
             ? athleteHistory.thirtyDayBestPaceSecPerKm
@@ -406,7 +445,11 @@ final class AppModel {
 
         // Phone sensors are the primary path. Universal BLE (Polar, Wahoo, Stryd, WHOOP, Garmin)
         // automatically layers live HR, cadence, and power onto the run telemetry.
-        let supplements: [SupplementalHRSource] = [universalBle]
+        var supplements: [SupplementalHRSource] = [universalBle]
+        if AppleWatchConnectionManager.shared.isEnabled,
+           AppleWatchConnectionManager.shared.isInstalled {
+            supplements.append(appleWatch)
+        }
         if sourceKind == .simulator {
             let url = URL(string: simulatorURLString) ?? URL(string: "ws://127.0.0.1:7777/stream")!
             let sim = SimulatorDataSource(url: url)
@@ -428,11 +471,24 @@ final class AppModel {
                     if act.isShipped {
                         self.activity = act
                         self.engine.reset(activity: act, maxHR: self.hrMax, sessionCap: self.sessionCap)
+                        self.applyCoachLevel()
                     }
                 }
             }
             sim.onScenarioEnded = { [weak self] in
                 Task { @MainActor in self?.endWorkout() }
+            }
+            if CostLabRuntime.enabled {
+                sim.onRunConfig = { [weak self] config in
+                    guard let self else { return }
+                    if let id = Persona.ID(rawValue: config.persona) {
+                        self.persona = Persona.named(id)
+                        sim.persona = id.rawValue
+                    }
+                    self.costLabCoachingEnabled = config.coachingEnabled
+                    self.selectedPrompt = config.prompt
+                    self.goal = .distance(meters: config.goalMeters)
+                }
             }
             simSource = sim
             deviceSource = nil
@@ -459,12 +515,14 @@ final class AppModel {
         } else {
             goalMeters = 0
         }
-        RallyAnalytics.workoutStarted(
-            persona: persona.id.rawValue,
-            goalMeters: goalMeters,
-            runnerLevel: runnerLevel.rawValue,
-            unit: distanceUnit.rawValue
-        )
+        if !CostLabRuntime.enabled {
+            RallyAnalytics.workoutStarted(
+                persona: persona.id.rawValue,
+                goalMeters: goalMeters,
+                runnerLevel: runnerLevel.rawValue,
+                unit: distanceUnit.rawValue
+            )
+        }
         route = .live
         #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = true
@@ -516,7 +574,7 @@ final class AppModel {
         let finalKcal = calorieEstimator.totalKcal
         let avgHR: Double? = hrCount > 0 ? hrSum / Double(hrCount) : liveLatest[.heartRateBpm]
 
-        let unlockedPBs = PersonalBestStore.shared.evaluateSession(
+        let unlockedPBs = CostLabRuntime.enabled ? [] : PersonalBestStore.shared.evaluateSession(
             distanceM: distance,
             durationSec: duration,
             elevationGainM: elevationGain,
@@ -546,25 +604,29 @@ final class AppModel {
             activeEnergyKcal: finalKcal
         )
         lastRecord = rec
-        athleteHistory = AthleteHistoryBuilder.incorporateFinished(
-            distanceM: distance,
-            durationSec: duration,
-            endedAt: ended,
-            into: athleteHistory
-        )
-        RallyAnalytics.workoutFinished(
-            activeSec: duration,
-            distanceM: distance,
-            paceSecPerKm: rawAvgPace,
-            kcal: finalKcal,
-            rallyCount: liveRallies.count,
-            persona: persona.id.rawValue,
-            pbCount: unlockedPBs.count,
-            hadGPS: !breadcrumbs.isEmpty,
-            finishedAfterCritical: finishedAfterCritical
-        )
+        if !CostLabRuntime.enabled {
+            athleteHistory = AthleteHistoryBuilder.incorporateFinished(
+                distanceM: distance,
+                durationSec: duration,
+                endedAt: ended,
+                into: athleteHistory
+            )
+            RallyAnalytics.workoutFinished(
+                activeSec: duration,
+                distanceM: distance,
+                paceSecPerKm: rawAvgPace,
+                kcal: finalKcal,
+                rallyCount: liveRallies.count,
+                persona: persona.id.rawValue,
+                pbCount: unlockedPBs.count,
+                hadGPS: !breadcrumbs.isEmpty,
+                finishedAfterCritical: finishedAfterCritical
+            )
+        }
         Task { @MainActor in
-            await self.saveToHealthIfNeeded(session: rec, source: "auto")
+            if !CostLabRuntime.enabled {
+                await self.saveToHealthIfNeeded(session: rec, source: "auto")
+            }
             let generated = await CoachReportGenerator.shared.generateReport(
                 record: rec,
                 persona: persona,
@@ -573,11 +635,10 @@ final class AppModel {
             )
             let report = generated.report
             if let usage = generated.usage {
-                await RunCostLedger.shared.anthropic(
-                    input: usage.input_tokens,
-                    output: usage.output_tokens,
-                    function: .postRunReport
-                )
+                await RunCostLedger.shared.anthropic(usage: usage, function: .postRunReport)
+            }
+            if let failure = generated.failureClass {
+                await RunCostLedger.shared.anthropicFailure(failure, function: .postRunReport)
             }
             self.latestReport = report
             // Keep Activity detail / SwiftData copy in sync with the report.
@@ -585,19 +646,26 @@ final class AppModel {
             rec.reportDebrief = report.debrief
             rec.reportQuote = report.coachQuote
             rec.reportGrade = report.athleteGrade
-            RallyAnalytics.coachReportReady(grade: report.athleteGrade, source: generated.source)
+            if !CostLabRuntime.enabled {
+                RallyAnalytics.coachReportReady(grade: report.athleteGrade, source: generated.source)
+            }
             let costSummary = await RunCostLedger.shared.finalize(
                 runID: rec.id,
                 distanceM: rec.distanceM,
                 duration: rec.durationSec
             )
-            RallyAnalytics.runCostSummary(costSummary)
+            if CostLabRuntime.enabled {
+                await self.simSource?.postCostComplete(costSummary)
+            } else {
+                RallyAnalytics.runCostSummary(costSummary)
+            }
         }
         route = .summary(rec)
     }
 
     /// Idempotent Health write for the finished session (auto + manual button).
     func saveToHealthIfNeeded(session: WorkoutSessionRecord, source: String) async {
+        guard !CostLabRuntime.enabled else { return }
         guard healthSavedSessionId != session.id else { return }
         let saved = await hkWriter.save(session: session)
         guard saved else { return }
@@ -631,11 +699,14 @@ final class AppModel {
     }
 
     private func tick(_ t: TimeInterval) {
-        updateGoalDone()
+        updateGoalProgress()
         if speech.callInterrupted, spokenLine != nil {
             withAnimation(.easeOut(duration: 0.15)) { spokenLine = nil }
         }
-        let result = engine.tick(t: t, speechBusy: speech.speaking || speech.mustStaySilent)
+        let result = engine.tick(
+            t: t,
+            speechBusy: speech.speaking || speech.mustStaySilent || !coachLevel.coachingEnabled
+        )
         liveRisk = result.risk
         liveState = result.state
         liveLocomotion = result.locomotion
@@ -679,6 +750,25 @@ final class AppModel {
             cumulativeDistanceM: dist
         )
 
+        // Cost Lab is a DEBUG iPhone-Simulator-only flow. It reports live usage
+        // to the local dashboard and can suppress every live coaching request.
+        if CostLabRuntime.enabled {
+            if t - lastRiskReport >= 5 || result.state != lastRiskState {
+                simSource?.sendRisk(t: t, score: result.risk, state: result.state)
+                lastRiskReport = t
+                lastRiskState = result.state
+            }
+            if floor(t) > lastCostLabUpdateT {
+                lastCostLabUpdateT = floor(t)
+                let sim = simSource
+                Task {
+                    let summary = await RunCostLedger.shared.snapshot()
+                    sim?.sendCostUpdate(summary)
+                }
+            }
+            if !costLabCoachingEnabled { return }
+        }
+
         // Evaluate closed-loop feedback from last intervention
         let currentPace = speed > 0.3 ? (1000.0 / speed) : 0
         if let evaluated = trendTracker.evaluatePendingInterventions(currentT: t, currentPace: currentPace) {
@@ -702,6 +792,10 @@ final class AppModel {
             fireDirectSplitLine(DistanceUnitNormalizer.normalize(splitLine, to: distanceUnit), t: t)
             return
         }
+
+        // Off keeps the run clock and split callouts. Pep talks, tips, milestones,
+        // history shouts, and live Claude stay quiet until the next unit.
+        if !coachLevel.coachingEnabled { return }
 
         // First-minute history opening push (once). Window extends to 2 min so a slow
         // start / early stop doesn't permanently skip the initiation beat.
@@ -755,7 +849,7 @@ final class AppModel {
            !speech.mustStaySilent,
            !speech.speaking,
            result.trigger == nil,
-           t - lastSpokenTimestamp >= 20 {
+           t - lastSpokenTimestamp >= 20 * coachLevel.gapScale {
             lastHistoryCueKey = cue
             let beat = athleteHistory.spokenBeat(for: cue, persona: persona, unit: distanceUnit)
             fireDirectSplitLine(beat, t: t)
@@ -779,7 +873,7 @@ final class AppModel {
         if let kind = result.trigger {
             guard !speech.mustStaySilent, !speech.speaking else { return }
             fire(kind: kind, t: t, ctx: ctx, output: result.channels.output)
-        } else if milestone != nil, !speech.mustStaySilent, !speech.speaking, (t - lastSpokenTimestamp >= 45) {
+        } else if milestone != nil, !speech.mustStaySilent, !speech.speaking, (t - lastSpokenTimestamp >= 45 * coachLevel.gapScale) {
             fire(kind: .milestone, t: t, ctx: ctx, output: result.channels.output)
         }
     }
@@ -901,15 +995,15 @@ final class AppModel {
         LifetimePromptMemory.shared.recordSpokenLine(trimmed)
     }
 
-    private func updateGoalDone() {
-        let done: Bool = {
+    private func updateGoalProgress() {
+        let progress: Double = {
             switch goal {
-            case .distance(let m): return (liveLatest[.distanceM] ?? 0) >= m * EngineConstants.finalPushProgress
-            case .duration(let s): return liveT >= s * EngineConstants.finalPushProgress
-            case .rounds, .sets: return false
+            case .distance(let m): return m > 0 ? (liveLatest[.distanceM] ?? 0) / m : 0
+            case .duration(let s): return s > 0 ? liveT / s : 0
+            case .rounds, .sets: return 0
             }
         }()
-        engine.setGoalDone(done)
+        engine.setGoalProgress(progress)
     }
 
     private func lineContext(snapshot: String, t: TimeInterval, milestone: MilestoneState? = nil, historyCue: String? = nil) -> LineContext {
@@ -927,7 +1021,6 @@ final class AppModel {
             goal: goal,
             snapshot: snapshot,
             prompt: selectedPrompt,
-            name: name,
             intensityMaximum: engine.policy.intensityMaximum,
             recent: recentLines,
             persona: persona,

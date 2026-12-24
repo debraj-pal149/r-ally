@@ -4,6 +4,7 @@ struct GeneratedCoachReport: Sendable {
     var report: CoachFieldReport
     var source: String
     var usage: AnthropicUsage?
+    var failureClass: AnthropicFailureClass? = nil
 }
 
 struct CoachFieldReport: Codable, Sendable {
@@ -12,6 +13,18 @@ struct CoachFieldReport: Codable, Sendable {
     var turningPointText: String
     var athleteGrade: String
     var coachQuote: String
+}
+
+enum CoachGrade {
+    static let allowed = ["A+", "A", "B+"]
+
+    /// Keeps generated and historical reports inside the display contract.
+    static func normalized(_ rawValue: String) -> String {
+        let compact = rawValue.uppercased()
+            .replacingOccurrences(of: "GRADE", with: "")
+            .filter { $0.isLetter || $0 == "+" }
+        return allowed.contains(compact) ? compact : "A"
+    }
 }
 
 @MainActor
@@ -43,14 +56,22 @@ final class CoachReportGenerator {
           "headline": "Short 4-6 word bold title",
           "debrief": "2-3 punchy sentences evaluating the workout",
           "turningPointText": "1 sentence describing the moment they refused to quit",
-          "athleteGrade": "A+ / A / B+",
+          "athleteGrade": "Exactly one of: A+, A, B+",
           "coachQuote": "1 memorable quote to live by today"
         }
         """
 
         let userPrompt = "Generate the Coach's Field Report JSON now."
 
+        var billedUsage: AnthropicUsage?
+        var responseData: Data?
         do {
+            let safeSystem = try await OutboundPrivacyGuard.shared.prepare(
+                sys,
+                provider: .aiText,
+                requestType: .postRunReport,
+                field: "report_prompt"
+            )
             var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             req.httpMethod = "POST"
             req.timeoutInterval = 8
@@ -58,20 +79,24 @@ final class CoachReportGenerator {
             req.addValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             req.addValue("application/json", forHTTPHeaderField: "content-type")
             let body: [String: Any] = [
-                "model": "claude-haiku-5-5",
-                "max_tokens": 400,
-                "temperature": 0.8,
-                "system": sys,
+                "model": AnthropicConfiguration.modelID,
+                "max_tokens": AnthropicConfiguration.postRunReportMaxTokens,
+                "thinking": ["type": AnthropicConfiguration.thinkingType],
+                "output_config": ["effort": AnthropicConfiguration.effort],
+                "system": safeSystem,
                 "messages": [["role": "user", "content": userPrompt]],
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, _) = try await URLSession.shared.data(for: req)
-            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let content = json["content"] as? [[String: Any]],
-               let text = content.first?["text"] as? String,
-               let usageJSON = json["usage"] as? [String: Any],
-               let inputTokens = usageJSON["input_tokens"] as? Int,
-               let outputTokens = usageJSON["output_tokens"] as? Int {
+            let (data, response) = try await client.session.data(for: req)
+            responseData = data
+            let message = try AnthropicClient.decodeResponse(data: data, response: response)
+            billedUsage = message.usage
+            guard message.stop_reason != "max_tokens" else {
+                return fallbackGenerated(
+                    record: record, persona: persona, usage: message.usage, failure: .maxTokens
+                )
+            }
+            if let text = message.text {
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanJson: String = {
                     if let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}") {
@@ -85,20 +110,38 @@ final class CoachReportGenerator {
                             headline: DashNormalizer.normalize(decoded.headline),
                             debrief: DashNormalizer.normalize(decoded.debrief),
                             turningPointText: DashNormalizer.normalize(decoded.turningPointText),
-                            athleteGrade: decoded.athleteGrade,
+                            athleteGrade: CoachGrade.normalized(decoded.athleteGrade),
                             coachQuote: DashNormalizer.normalize(decoded.coachQuote)
                         ),
-                        source: "llm", usage: AnthropicUsage(input_tokens: inputTokens, output_tokens: outputTokens)
+                        source: "llm", usage: message.usage
                     )
                 }
             }
+            return fallbackGenerated(
+                record: record, persona: persona, usage: message.usage, failure: .parseFailure
+            )
         } catch {
-            // Fallback on network failure
+            let usage = billedUsage ?? responseData.flatMap(AnthropicClient.usage(from:))
+            return fallbackGenerated(
+                record: record,
+                persona: persona,
+                usage: usage,
+                failure: AnthropicClient.classify(error)
+            )
         }
+    }
 
-        return GeneratedCoachReport(
+    private func fallbackGenerated(
+        record: WorkoutSessionRecord,
+        persona: Persona,
+        usage: AnthropicUsage?,
+        failure: AnthropicFailureClass
+    ) -> GeneratedCoachReport {
+        GeneratedCoachReport(
             report: fallbackReport(record: record, persona: persona),
-            source: "fallback", usage: nil
+            source: "fallback",
+            usage: usage,
+            failureClass: failure
         )
     }
 

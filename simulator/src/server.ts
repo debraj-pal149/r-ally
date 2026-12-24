@@ -6,9 +6,16 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ScenarioLoop } from "./engine/loop.js";
-import { parseJsonMessage, PROTOCOL_VERSION, type TriggerMsg } from "./protocol.js";
+import {
+  parseJsonMessage,
+  PROTOCOL_VERSION,
+  type CostLabConfig,
+  type CostSummaryWire,
+  type TriggerMsg,
+} from "./protocol.js";
 import { listScenarioIds, loadAllScenarios, loadScenario } from "./serverShared.js";
 import { scoreRun, writeReport, type EvalReport } from "./eval/scorer.js";
+import { CostLabStore, type CostLabRun } from "./costLab.js";
 
 const PORT = 7777;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -27,6 +34,16 @@ const streamClients = new Set<Sock>();
 const dashClients = new Set<Sock>();
 const triggers: TriggerMsg[] = [];
 const suiteReports: EvalReport[] = [];
+const costLabStore = new CostLabStore(join(root, ".cost-lab", "history.json"));
+const defaultCostLabConfig: CostLabConfig = {
+  label: "Baseline",
+  persona: "sarge",
+  coachingEnabled: true,
+  prompt: null,
+  goalMeters: 1000,
+};
+let costLabConfig = { ...defaultCostLabConfig };
+let latestCost: CostSummaryWire | null = null;
 let suiteQueue: string[] = [];
 let suiteRunning = false;
 
@@ -79,6 +96,10 @@ function hello() {
   };
 }
 
+function runConfig() {
+  return { v: PROTOCOL_VERSION, type: "runConfig" as const, config: costLabConfig };
+}
+
 loop.on((msg) => {
   if (msg.type === "metrics" || msg.type === "scenarioEnded") {
     broadcastStream(msg);
@@ -115,6 +136,29 @@ app.get("/api/scenarios", async () => {
 
 app.get("/api/state", async () => controlState());
 
+app.get("/api/cost-lab", async () => ({
+  config: costLabConfig,
+  latestCost,
+  history: costLabStore.list(),
+}));
+
+app.post("/api/cost-complete", async (req) => {
+  const summary = (req.body ?? null) as CostSummaryWire | null;
+  if (!summary?.runID) return { ok: false };
+  latestCost = summary;
+  const run: CostLabRun = {
+    id: summary.runID,
+    createdAt: new Date().toISOString(),
+    scenarioId: loop.scenario.id,
+    config: { ...costLabConfig },
+    summary,
+    rallies: triggers.map(({ t, kind, persona, text, sourceLLM }) => ({ t, kind, persona, text, sourceLLM })),
+  };
+  const history = costLabStore.save(run);
+  broadcastDash({ v: 1, type: "costComplete", run, history });
+  return { ok: true, run };
+});
+
 app.post("/api/control", async (req) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const action = String(body.action ?? "");
@@ -132,6 +176,10 @@ app.post("/api/control", async (req) => {
       break;
     }
     case "start":
+      if (body.costLabConfig && typeof body.costLabConfig === "object") {
+        costLabConfig = { ...defaultCostLabConfig, ...(body.costLabConfig as Partial<CostLabConfig>), goalMeters: 1000 };
+        latestCost = null;
+      }
       if (body.scenarioId) {
         scenario = loadScenario(String(body.scenarioId));
         loop.reset({
@@ -144,6 +192,8 @@ app.post("/api/control", async (req) => {
         broadcastStream(hello());
         broadcastDash(hello());
       }
+      broadcastStream(runConfig());
+      broadcastDash(runConfig());
       loop.start();
       break;
     case "pause":
@@ -229,6 +279,8 @@ app.register(async (fastify) => {
         const t = JSON.parse(text) as TriggerMsg;
         triggers.push(t);
         loop.handleTrigger(t);
+      } else if (msg.type === "costUpdate") {
+        latestCost = (JSON.parse(text) as { summary: CostSummaryWire }).summary;
       }
     });
     sock.on("close", () => {
@@ -241,6 +293,7 @@ app.register(async (fastify) => {
     const sock = socket as unknown as Sock;
     dashClients.add(sock);
     sock.send(JSON.stringify(hello()));
+    sock.send(JSON.stringify(runConfig()));
     sock.send(JSON.stringify(controlState()));
     sock.on("close", () => {
       dashClients.delete(sock);
@@ -258,6 +311,7 @@ try {
 const webDist = join(dirname(fileURLToPath(import.meta.url)), "../web/dist");
 if (existsSync(webDist)) {
   await app.register(fastifyStatic, { root: webDist, prefix: "/" });
+  app.get("/cost-lab", async (_req, reply) => reply.sendFile("index.html"));
 }
 
 await app.listen({ port: PORT, host: "0.0.0.0" });

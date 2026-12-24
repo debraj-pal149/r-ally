@@ -3,13 +3,247 @@ import XCTest
 
 final class AnalyticsAndPBsTests: XCTestCase {
 
+    func testHaikuConfigurationDisablesThinkingAndFitsLiveJSON() throws {
+        XCTAssertEqual(AnthropicConfiguration.modelID, "claude-haiku-5-5")
+        XCTAssertEqual(AnthropicConfiguration.thinkingType, "disabled")
+        XCTAssertEqual(AnthropicConfiguration.effort, "low")
+        XCTAssertGreaterThanOrEqual(AnthropicConfiguration.liveCoachMaxTokens, 1_000)
+        XCTAssertGreaterThanOrEqual(AnthropicConfiguration.postRunReportMaxTokens, 400)
+        XCTAssertGreaterThanOrEqual(AnthropicConfiguration.liveCoachTimeoutSec, 12)
+
+        let body = AnthropicClient.liveRequestBody(system: "Stay with the stride.", user: "Generate JSON:")
+        XCTAssertNil(body["temperature"])
+        XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "disabled")
+        XCTAssertEqual((body["output_config"] as? [String: String])?["effort"], "low")
+        let system = try XCTUnwrap(body["system"] as? [[String: Any]])
+        XCTAssertEqual(system.first?["type"] as? String, "text")
+        XCTAssertEqual((system.first?["cache_control"] as? [String: String])?["type"], "ephemeral")
+    }
+
+    func testAnthropicUsageCountsCachedInputAndBilledFailures() throws {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "content": [["type": "thinking", "thinking": ""]],
+            "usage": [
+                "input_tokens": 400,
+                "output_tokens": 300,
+                "cache_creation_input_tokens": 700,
+                "cache_read_input_tokens": 0,
+            ],
+            "stop_reason": "max_tokens",
+        ])
+        let usage = try XCTUnwrap(AnthropicClient.usage(from: data))
+        XCTAssertEqual(usage.totalInputTokens, 1_100)
+        XCTAssertEqual(usage.output_tokens, 300)
+        XCTAssertEqual(AnthropicClient.classify(AnthropicAPIError.truncated), .maxTokens)
+        XCTAssertEqual(AnthropicClient.classify(URLError(.timedOut)), .timeout)
+        XCTAssertEqual(AnthropicClient.classify(AnthropicAPIError.http(status: 400, message: "bad")), .httpError)
+        XCTAssertEqual(AnthropicClient.classify(AnthropicAPIError.missingText), .parseFailure)
+
+        let thinkingOnly = try AnthropicClient.decodeResponse(
+            data: data,
+            response: try XCTUnwrap(HTTPURLResponse(
+                url: URL(string: "https://api.anthropic.com/v1/messages")!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: nil
+            ))
+        )
+        XCTAssertTrue(AnthropicClient.isThinkingOnlyEmptyReply(thinkingOnly))
+        XCTAssertEqual(EngineConstants.thinkingOnlyFailureLimit, 3)
+    }
+
+    func testRunCostSummaryRecordsBilledFailuresWithoutPromptText() {
+        var summary = RunCostSummary(
+            runID: UUID(), distanceM: 7_040, durationSeconds: 2_388, pricing: .current
+        )
+        summary.liveInput = 1_166
+        summary.liveOutput = 300
+        summary.liveRequests = 1
+        summary.liveMaxTokens = 1
+        let properties = summary.mixpanelProperties
+        XCTAssertEqual(properties["anthropic_live_input_tokens"] as? Int, 1_166)
+        XCTAssertEqual(properties["anthropic_live_output_tokens"] as? Int, 300)
+        XCTAssertEqual(properties["anthropic_live_requests"] as? Int, 1)
+        XCTAssertEqual(properties["anthropic_live_max_tokens_count"] as? Int, 1)
+        XCTAssertNil(properties["prompt"])
+        XCTAssertFalse(properties.keys.contains(where: { $0.localizedCaseInsensitiveContains("prompt") }))
+    }
+
+    func testCachedInputUsesWriteAndReadMultipliers() {
+        let pricing = MLPricingCatalog.current
+        let uncached = RunCostSummary.anthropicCost(
+            totalInput: 1_000, cacheWrite: 0, cacheRead: 0, output: 0, pricing: pricing
+        )
+        let written = RunCostSummary.anthropicCost(
+            totalInput: 1_000, cacheWrite: 1_000, cacheRead: 0, output: 0, pricing: pricing
+        )
+        let read = RunCostSummary.anthropicCost(
+            totalInput: 1_000, cacheWrite: 0, cacheRead: 1_000, output: 0, pricing: pricing
+        )
+        XCTAssertEqual(written, uncached * 1.25, accuracy: 0.000_000_1)
+        XCTAssertEqual(read, uncached * 0.10, accuracy: 0.000_000_1)
+    }
+
+    @MainActor
+    func testLiveCoachSavesBilledThinkingOnlyFailuresAndStopsAfterThree() async throws {
+        AnthropicStubProtocol.reset()
+        AnthropicStubProtocol.responses = Array(repeating: (200, Self.thinkingOnlyBody), count: 4)
+        let session = Self.stubSession()
+        let cache = LineCache(client: AnthropicClient(apiKey: "test-key", session: session))
+        await RunCostLedger.shared.begin()
+
+        for elapsed in [80.0, 320.0, 560.0] {
+            cache.maybePrefetch(ctx: Self.lineContext(elapsed: elapsed), risk: 50)
+            try await Self.waitForLiveRequests(Int(elapsed == 80 ? 1 : elapsed == 320 ? 2 : 3))
+        }
+
+        let afterThree = await RunCostLedger.shared.snapshot()
+        XCTAssertEqual(AnthropicStubProtocol.requests.count, 3)
+        XCTAssertEqual(afterThree.liveRequests, 3)
+        XCTAssertEqual(afterThree.liveInput, 3_498)
+        XCTAssertEqual(afterThree.liveOutput, 900)
+        XCTAssertEqual(afterThree.liveMaxTokens, 3)
+
+        cache.maybePrefetch(ctx: Self.lineContext(elapsed: 80), risk: 50)
+        cache.maybePrefetch(ctx: Self.lineContext(elapsed: 800), risk: 50)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(AnthropicStubProtocol.requests.count, 3)
+
+        let popped = cache.pop(kind: .keepGoing, ctx: Self.lineContext(elapsed: 800))
+        XCTAssertFalse(popped.sourceLLM)
+        XCTAssertFalse(popped.text.isEmpty)
+
+        cache.resetForNewRun()
+        cache.maybePrefetch(ctx: Self.lineContext(elapsed: 80), risk: 50)
+        try await Self.waitForLiveRequests(4)
+        XCTAssertEqual(AnthropicStubProtocol.requests.count, 4)
+
+        _ = await RunCostLedger.shared.finalize(runID: UUID(), distanceM: 1_000, duration: 800)
+    }
+
+    @MainActor
+    func testLiveCoachBackoffBlocksImmediateRetryAfterBilledFailure() async throws {
+        AnthropicStubProtocol.reset()
+        AnthropicStubProtocol.responses = [(200, Self.thinkingOnlyBody), (200, Self.thinkingOnlyBody)]
+        let cache = LineCache(client: AnthropicClient(apiKey: "test-key", session: Self.stubSession()))
+        await RunCostLedger.shared.begin()
+
+        cache.maybePrefetch(ctx: Self.lineContext(elapsed: 80), risk: 50)
+        try await Self.waitForLiveRequests(1)
+        cache.maybePrefetch(ctx: Self.lineContext(elapsed: 200), risk: 50)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(AnthropicStubProtocol.requests.count, 1)
+
+        cache.maybePrefetch(ctx: Self.lineContext(elapsed: 320), risk: 50)
+        try await Self.waitForLiveRequests(2)
+        XCTAssertEqual(AnthropicStubProtocol.requests.count, 2)
+        _ = await RunCostLedger.shared.finalize(runID: UUID(), distanceM: 1_000, duration: 320)
+    }
+
+    private static var thinkingOnlyBody: Data {
+        try! JSONSerialization.data(withJSONObject: [
+            "content": [["type": "thinking", "thinking": ""]],
+            "usage": [
+                "input_tokens": 464,
+                "output_tokens": 300,
+                "cache_creation_input_tokens": 702,
+                "cache_read_input_tokens": 0,
+            ],
+            "stop_reason": "max_tokens",
+        ])
+    }
+
+    private static func stubSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AnthropicStubProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    private static func lineContext(elapsed: TimeInterval) -> LineContext {
+        LineContext(
+            activity: .running,
+            elapsed: elapsed,
+            distanceM: 1_000,
+            goal: .distance(meters: 5_000),
+            snapshot: "output holding near their normal",
+            prompt: nil,
+            intensityMaximum: false,
+            recent: [],
+            persona: .named(.steady),
+            progressLabel: "1.00 km of 5.00 km goal"
+        )
+    }
+
+    private static func waitForLiveRequests(_ count: Int) async throws {
+        for _ in 0..<40 {
+            let snapshot = await RunCostLedger.shared.snapshot()
+            if AnthropicStubProtocol.requests.count >= count, snapshot.liveRequests >= count { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("Timed out waiting for \(count) live Claude requests")
+    }
+
+    func testAnthropicResponseSelectsTextAfterThinkingBlock() throws {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "content": [
+                ["type": "thinking", "thinking": "omitted"],
+                ["type": "text", "text": "{\"headline\":\"DONE\"}"],
+            ],
+            "usage": ["input_tokens": 12, "output_tokens": 8],
+            "stop_reason": "end_turn",
+        ])
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: URL(string: "https://api.anthropic.com/v1/messages")!,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: nil
+        ))
+
+        let decoded = try AnthropicClient.decodeResponse(data: data, response: response)
+
+        XCTAssertEqual(decoded.text, "{\"headline\":\"DONE\"}")
+        XCTAssertEqual(decoded.stop_reason, "end_turn")
+    }
+
+    func testAnthropicHTTPErrorIsNotDecodedAsSuccessfulContent() throws {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "type": "error",
+            "error": ["type": "invalid_request_error", "message": "Bad model settings"],
+        ])
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: URL(string: "https://api.anthropic.com/v1/messages")!,
+            statusCode: 400,
+            httpVersion: nil,
+            headerFields: nil
+        ))
+
+        XCTAssertThrowsError(try AnthropicClient.decodeResponse(data: data, response: response)) { error in
+            XCTAssertEqual(error as? AnthropicAPIError, .http(status: 400, message: "Bad model settings"))
+        }
+    }
+
+    func testAppearanceDefaultsToDarkWhilePreservingExplicitSelection() throws {
+        let suiteName = "AppearanceModeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertEqual(AppearanceMode.load(defaults: defaults), .dark)
+
+        defaults.set(AppearanceMode.light.rawValue, forKey: AppearanceMode.defaultsKey)
+        XCTAssertEqual(AppearanceMode.load(defaults: defaults), .light)
+
+        defaults.set(AppearanceMode.system.rawValue, forKey: AppearanceMode.defaultsKey)
+        XCTAssertEqual(AppearanceMode.load(defaults: defaults), .system)
+    }
+
     func testHomeTaglineCatalogContainsOnlyTheApprovedCopy() {
         let taglines = HomeTaglineConfig.taglines
 
         XCTAssertEqual(taglines.count, 33)
         XCTAssertEqual(Set(taglines.map(\.id)).count, 33)
         XCTAssertEqual(taglines.filter { $0.attribution != nil }.count, 12)
-        XCTAssertTrue(taglines.allSatisfy { (1...4).contains($0.lines.count) })
+        XCTAssertTrue(taglines.allSatisfy { (2...3).contains($0.lines.count) })
+        XCTAssertGreaterThan(taglines.filter { $0.lines.count == 2 }.count, taglines.filter { $0.lines.count == 3 }.count)
         XCTAssertTrue(taglines.flatMap(\.lines).allSatisfy { !$0.isEmpty })
         XCTAssertEqual(HomeTaglineConfig.minimumDurationSeconds, 2 * 86_400)
         XCTAssertEqual(HomeTaglineConfig.maximumDurationSeconds, 4 * 86_400)
@@ -145,7 +379,16 @@ final class AnalyticsAndPBsTests: XCTestCase {
             rallyCount: 3,
             outputSpark: [],
             personaRaw: Persona.ID.southpaw.rawValue,
-            finishedAfterCritical: true
+            finishedAfterCritical: true,
+            routeCoordinates: [
+                GPSBreadcrumb(latitude: 19.0596, longitude: 72.8295, altitudeM: 8, speedMps: 3.1, paceSecPerKm: 322, timestamp: 0),
+                GPSBreadcrumb(latitude: 19.0618, longitude: 72.8320, altitudeM: 9, speedMps: 3.2, paceSecPerKm: 302, timestamp: 300),
+                GPSBreadcrumb(latitude: 19.0644, longitude: 72.8348, altitudeM: 12, speedMps: 2.8, paceSecPerKm: 351, timestamp: 600),
+                GPSBreadcrumb(latitude: 19.0670, longitude: 72.8324, altitudeM: 10, speedMps: 3.4, paceSecPerKm: 286, timestamp: 900),
+                GPSBreadcrumb(latitude: 19.0698, longitude: 72.8355, altitudeM: 8, speedMps: 3.0, paceSecPerKm: 330, timestamp: 1_200),
+                GPSBreadcrumb(latitude: 19.0720, longitude: 72.8390, altitudeM: 7, speedMps: 2.7, paceSecPerKm: 367, timestamp: 1_500),
+            ],
+            activeEnergyKcal: 412
         )
 
         XCTAssertFalse(record.shareReport.headline.isEmpty)
@@ -154,16 +397,30 @@ final class AnalyticsAndPBsTests: XCTestCase {
         let message = ShareStoryCopy.message(
             record: record,
             report: record.shareReport,
-            persona: record.sharePersona
+            persona: record.sharePersona,
+            unit: .kilometre
         )
         XCTAssertTrue(message.contains(Formatters.km(6_000)))
         XCTAssertTrue(message.contains(Formatters.clock(1_500)))
-        XCTAssertTrue(message.contains("#RallyRun"))
+        XCTAssertTrue(message.contains("kilometres ran with R·ALLY"))
+        XCTAssertTrue(message.contains("The run is in the book."))
+        XCTAssertFalse(message.contains("banked"))
+        XCTAssertFalse(message.contains(" active "))
+        XCTAssertFalse(message.contains("—"))
+        XCTAssertTrue(message.contains("#RALLY"))
         XCTAssertEqual(ShareStoryRenderer.pixelSize, CGSize(width: 2_160, height: 3_840))
     }
 
     @MainActor
     func testShareStoryRendererProducesActual4KBitmap() async throws {
+        let route = [
+            GPSBreadcrumb(latitude: 19.0596, longitude: 72.8295, altitudeM: 8, speedMps: 3.1, paceSecPerKm: 322, timestamp: 0),
+            GPSBreadcrumb(latitude: 19.0618, longitude: 72.8320, altitudeM: 9, speedMps: 3.2, paceSecPerKm: 302, timestamp: 300),
+            GPSBreadcrumb(latitude: 19.0644, longitude: 72.8348, altitudeM: 12, speedMps: 2.8, paceSecPerKm: 351, timestamp: 600),
+            GPSBreadcrumb(latitude: 19.0670, longitude: 72.8324, altitudeM: 10, speedMps: 3.4, paceSecPerKm: 286, timestamp: 900),
+            GPSBreadcrumb(latitude: 19.0698, longitude: 72.8355, altitudeM: 8, speedMps: 3.0, paceSecPerKm: 330, timestamp: 1_200),
+            GPSBreadcrumb(latitude: 19.0720, longitude: 72.8390, altitudeM: 7, speedMps: 2.7, paceSecPerKm: 367, timestamp: 1_500),
+        ]
         let record = WorkoutSessionRecord(
             startedAt: Date(timeIntervalSince1970: 1_000),
             endedAt: Date(timeIntervalSince1970: 2_500),
@@ -174,18 +431,27 @@ final class AnalyticsAndPBsTests: XCTestCase {
             rallyCount: 3,
             outputSpark: [],
             personaRaw: Persona.ID.southpaw.rawValue,
-            finishedAfterCritical: true
+            finishedAfterCritical: true,
+            routeCoordinates: route,
+            activeEnergyKcal: 412
         )
 
-        let renderedImage = await ShareStoryRenderer.renderImage(
-            record: record,
-            report: record.shareReport,
-            persona: record.sharePersona
-        )
-        let image = try XCTUnwrap(renderedImage)
-        let bitmap = try XCTUnwrap(image.cgImage)
-        XCTAssertEqual(bitmap.width, 2_160)
-        XCTAssertEqual(bitmap.height, 3_840)
+        for theme in [ShareStoryTheme.light, .dark] {
+            let renderedImage = await ShareStoryRenderer.renderImage(
+                record: record,
+                report: record.shareReport,
+                persona: record.sharePersona,
+                theme: theme
+            )
+            let image = try XCTUnwrap(renderedImage)
+            let bitmap = try XCTUnwrap(image.cgImage)
+            XCTAssertEqual(bitmap.width, 2_160)
+            XCTAssertEqual(bitmap.height, 3_840)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "share-card-\(theme.rawValue)-2160x3840"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     func testActiveWorkoutClockRemovesPausedWallTime() {
@@ -212,27 +478,15 @@ final class AnalyticsAndPBsTests: XCTestCase {
         XCTAssertEqual(clock.activeTimestamp(for: 25), 15, accuracy: 0.001)
     }
 
-    func testShareStoryThemeUsesRunStartHour() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+    func testShareStoryThemeFollowsAppAppearance() {
+        XCTAssertEqual(ShareStoryTheme.forColorScheme(.light), .light)
+        XCTAssertEqual(ShareStoryTheme.forColorScheme(.dark), .dark)
+    }
 
-        let morning = try XCTUnwrap(calendar.date(from: DateComponents(
-            year: 2026, month: 10, day: 19, hour: 6
-        )))
-        let afternoon = try XCTUnwrap(calendar.date(from: DateComponents(
-            year: 2026, month: 10, day: 19, hour: 17, minute: 59
-        )))
-        let evening = try XCTUnwrap(calendar.date(from: DateComponents(
-            year: 2026, month: 10, day: 19, hour: 18
-        )))
-        let beforeDawn = try XCTUnwrap(calendar.date(from: DateComponents(
-            year: 2026, month: 10, day: 20, hour: 5, minute: 59
-        )))
-
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: morning, calendar: calendar), .day)
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: afternoon, calendar: calendar), .day)
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: evening, calendar: calendar), .night)
-        XCTAssertEqual(ShareStoryTheme.forRun(startedAt: beforeDawn, calendar: calendar), .night)
+    func testCoachGradeIsStrictStructuredOutput() {
+        XCTAssertEqual(CoachGrade.normalized("A+"), "A+")
+        XCTAssertEqual(CoachGrade.normalized(" grade: b+ "), "B+")
+        XCTAssertEqual(CoachGrade.normalized("excellent"), "A")
     }
 
     // MARK: - GAP (Grade-Adjusted Pace) Tests
@@ -436,4 +690,41 @@ final class AnalyticsMemoryTests: XCTestCase {
         let later = calendar.date(from: DateComponents(year: 2026, month: 10, day: 3, hour: 1))!
         XCTAssertEqual(AnalyticsMemory.daysSinceInstall(installAt: install, now: later, calendar: calendar), 2)
     }
+}
+
+private final class AnthropicStubProtocol: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) static var responses: [(Int, Data)] = []
+    nonisolated(unsafe) static var requests: [URLRequest] = []
+
+    static func reset() {
+        lock.lock()
+        responses = []
+        requests = []
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "api.anthropic.com"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        Self.requests.append(request)
+        let next = Self.responses.isEmpty ? (500, Data("{}".utf8)) : Self.responses.removeFirst()
+        Self.lock.unlock()
+        let response = HTTPURLResponse(
+            url: request.url ?? URL(string: "https://api.anthropic.com/v1/messages")!,
+            statusCode: next.0,
+            httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: next.1)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
