@@ -398,6 +398,9 @@ struct RunCostSummary: Codable, Sendable {
     var liveTimeouts = 0, liveHTTPErrors = 0, liveMaxTokens = 0, liveParseFailures = 0
     var reportTimeouts = 0, reportHTTPErrors = 0, reportMaxTokens = 0, reportParseFailures = 0
     var fishBytes = 0, fishRequests = 0
+    var fishPrefetchBytes = 0, fishPlayedBytes = 0
+    var prefetchedClips = 0, startedClips = 0, completedClips = 0
+    var playedSeconds = 0.0, startupMs = 0.0, maxStartupMs = 0.0
     var elevenCharacters = 0, elevenRequests = 0
     var memoryHits = 0, diskHits = 0, dedupJoins = 0, fallbacks = 0
 
@@ -441,6 +444,11 @@ struct RunCostSummary: Codable, Sendable {
          "fish_tts_model": "s2-pro", "fish_tts_utf8_bytes": fishBytes, "fish_tts_requests": fishRequests, "fish_tts_cost_usd": fishCost,
          "elevenlabs_tts_model": "eleven_turbo_v2_5", "elevenlabs_tts_characters": elevenCharacters, "elevenlabs_tts_requests": elevenRequests, "elevenlabs_tts_cost_usd": elevenCost,
          "tts_memory_cache_hits": memoryHits, "tts_disk_cache_hits": diskHits, "tts_dedup_joins": dedupJoins, "tts_fallback_count": fallbacks,
+         "tts_prefetched_clips": prefetchedClips, "tts_prefetch_started": startedClips,
+         "tts_prefetch_completed": completedClips, "tts_prefetch_played_seconds": playedSeconds,
+         "tts_prefetch_startup_ms_total": startupMs, "tts_prefetch_startup_ms_max": maxStartupMs,
+         "fish_prefetch_utf8_bytes": fishPrefetchBytes, "fish_prefetch_started_utf8_bytes": fishPlayedBytes,
+         "fish_prefetch_unused_cost_usd": Double(fishPrefetchBytes - fishPlayedBytes) * pricing.fishPerMillionUTF8Bytes / 1_000_000,
          "llm_cost_usd": liveCost + reportCost, "tts_cost_usd": fishCost + elevenCost, "cost_total_usd": totalCost,
          "cost_per_km_usd": distanceM > 0 ? totalCost / (distanceM / 1_000) : 0]
     }
@@ -450,8 +458,12 @@ actor RunCostLedger {
     static let shared = RunCostLedger()
     private var current = RunCostSummary(runID: UUID(), distanceM: 0, durationSeconds: 0, pricing: .current)
     private var active = false
+    private var pendingClips: [UUID: Int] = [:]
+    private var playingClips: Set<UUID> = []
 
     func begin() {
+        pendingClips.removeAll()
+        playingClips.removeAll()
         current = RunCostSummary(runID: UUID(), distanceM: 0, durationSeconds: 0, pricing: .current)
         active = true
     }
@@ -498,11 +510,34 @@ actor RunCostLedger {
             }
         }
     }
-    func ttsNetwork(provider: CloudTTSProvider, text: String) {
+    func ttsNetwork(provider: CloudTTSProvider, text: String, prefetchID: UUID? = nil) {
         guard active else { return }
+        if let id = prefetchID {
+            let bytes = provider == .fishAudio ? text.utf8.count : 0
+            pendingClips[id] = bytes
+            current.prefetchedClips += 1
+            current.fishPrefetchBytes += bytes
+        }
         if provider == .fishAudio { current.fishBytes += text.utf8.count; current.fishRequests += 1 }
         if provider == .elevenLabs { current.elevenCharacters += text.count; current.elevenRequests += 1 }
     }
+    func playbackStarted(_ id: UUID?, delay: Duration) {
+        guard active, let id, let bytes = pendingClips.removeValue(forKey: id) else { return }
+        playingClips.insert(id)
+        current.startedClips += 1
+        current.fishPlayedBytes += bytes
+        let parts = delay.components
+        let ms = Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+        current.startupMs += ms
+        current.maxStartupMs = max(current.maxStartupMs, ms)
+    }
+
+    func playbackEnded(_ id: UUID, seconds: Double, completed: Bool) {
+        guard active, playingClips.remove(id) != nil else { return }
+        current.playedSeconds += seconds
+        if completed { current.completedClips += 1 }
+    }
+
     func cacheHit(memory: Bool) {
         guard active else { return }
         if memory { current.memoryHits += 1 } else { current.diskHits += 1 }

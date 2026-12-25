@@ -3,6 +3,28 @@ import XCTest
 
 final class CloudTTSTests: XCTestCase {
 
+    func testPrefetchAccountingSeparatesUnusedInterruptedAndCompletedClips() async {
+        let ledger = RunCostLedger()
+        await ledger.begin()
+        let interrupted = UUID()
+        let completed = UUID()
+        await ledger.ttsNetwork(provider: .fishAudio, text: "é", prefetchID: UUID())
+        await ledger.ttsNetwork(provider: .fishAudio, text: "Go", prefetchID: interrupted)
+        await ledger.ttsNetwork(provider: .elevenLabs, text: "Run", prefetchID: completed)
+        await ledger.playbackStarted(interrupted, delay: .milliseconds(120))
+        await ledger.playbackEnded(interrupted, seconds: 0.5, completed: false)
+        await ledger.playbackStarted(completed, delay: .milliseconds(80))
+        await ledger.playbackEnded(completed, seconds: 2, completed: true)
+        await ledger.playbackEnded(completed, seconds: 2, completed: true)
+        let summary = await ledger.snapshot()
+        XCTAssertEqual(summary.prefetchedClips, 3)
+        XCTAssertEqual(summary.startedClips, 2)
+        XCTAssertEqual(summary.completedClips, 1)
+        XCTAssertEqual(summary.playedSeconds, 2.5)
+        XCTAssertEqual(summary.fishPrefetchBytes - summary.fishPlayedBytes, 2)
+        XCTAssertEqual(summary.startupMs, 200, accuracy: 0.01)
+    }
+
     private actor RequestCounter {
         private(set) var value = 0
         func increment() { value += 1 }

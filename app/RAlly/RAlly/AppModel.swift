@@ -898,7 +898,7 @@ final class AppModel {
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         #endif
 
-        speech.prefetch(spokenText)
+        let prefetchID = speech.prefetch(spokenText)
 
         let lineID = spokenText
         Task { @MainActor in
@@ -922,14 +922,11 @@ final class AppModel {
             hr: liveLatest[.heartRateBpm]
         )
 
-        speech.speak(spokenText, persona: persona) { [weak self] in
+        speech.speak(spokenText, persona: persona, prefetchID: prefetchID) { [weak self] in
             guard let self else { return }
             self.engine.policy.noteSpeechEnded(t: self.liveT)
             self.simSource?.sendSpeechDone(t: self.liveT)
             guard !self.speech.mustStaySilent else { return }
-            let nextKind: TriggerKind = self.liveLocomotion == .stopped ? .stillStopped : .keepGoing
-            let peek = FallbackLines.line(kind: nextKind, ctx: ctx)
-            self.speech.prefetch(peek)
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2.0))
                 if self.spokenLine == spokenText {
@@ -970,8 +967,8 @@ final class AppModel {
         #if os(iOS)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         #endif
-        speech.prefetch(spokenText)
-        speech.speak(spokenText, persona: persona) { [weak self] in
+        let prefetchID = speech.prefetch(spokenText)
+        speech.speak(spokenText, persona: persona, prefetchID: prefetchID) { [weak self] in
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2.0))
                 if self?.spokenLine == spokenText {

@@ -134,15 +134,17 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         #endif
     }
 
-    func prefetch(_ text: String) {
-        guard !mustStaySilent else { return }
+    @discardableResult
+    func prefetch(_ text: String) -> UUID? {
+        guard !mustStaySilent else { return nil }
         let id = UUID()
         let spoken = Self.coachText(text)
         let selectedVoice = voiceId
         prefetchTasks[id] = Task { @MainActor [weak self] in
-            _ = try? await CloudTTSService.shared.synthesize(text: spoken, voiceId: selectedVoice)
+            _ = try? await CloudTTSService.shared.synthesize(text: spoken, voiceId: selectedVoice, prefetchID: id)
             self?.prefetchTasks[id] = nil
         }
+        return id
     }
 
     func handleInterruptionBegan() {
@@ -217,7 +219,8 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         }
     }
 
-    func speak(_ text: String, persona: Persona, onFinish: @escaping () -> Void) {
+    func speak(_ text: String, persona: Persona, prefetchID: UUID? = nil, onFinish: @escaping () -> Void) {
+        let requestedAt = ContinuousClock.now
         guard !mustStaySilent else { onFinish(); return }
         stop()
         self.onFinish = onFinish
@@ -244,6 +247,9 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
                     }
                     self.activateSession(duckOthers: true)
                     if await self.playAudioData(data, fadeIn: true) {
+                        self.playingPrefetch = prefetchID
+                        let delay = requestedAt.duration(to: .now)
+                        Task { await RunCostLedger.shared.playbackStarted(prefetchID, delay: delay) }
                         return
                     }
                 } catch {
@@ -320,6 +326,7 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
         awaitingBuffers = false
         synth.stopSpeaking(at: .immediate)
         booth.stop()
+        recordPlayback(completed: false)
         audioPlayer?.stop()
         audioPlayer = nil
         speaking = false
@@ -351,9 +358,21 @@ final class SpeechEngine: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let playerID = ObjectIdentifier(player)
         Task { @MainActor in
+            guard let current = self.audioPlayer, ObjectIdentifier(current) == playerID else { return }
+            self.recordPlayback(completed: flag)
             self.finishSpeaking()
         }
+    }
+
+    private var playingPrefetch: UUID?
+
+    private func recordPlayback(completed: Bool) {
+        guard let id = playingPrefetch, let player = audioPlayer else { return }
+        playingPrefetch = nil
+        let seconds = completed ? player.duration : player.currentTime
+        Task { await RunCostLedger.shared.playbackEnded(id, seconds: seconds, completed: completed) }
     }
 
     private func speakNextChunk() {

@@ -162,7 +162,7 @@ actor CloudTTSService {
         return result
     }
 
-    func synthesize(text: String, voiceId: String) async throws -> Data {
+    func synthesize(text: String, voiceId: String, prefetchID: UUID? = nil) async throws -> Data {
         try Task.checkCancellation()
         let safeText = try await OutboundPrivacyGuard.shared.prepare(
             text,
@@ -174,14 +174,14 @@ actor CloudTTSService {
         var lastError: Error = CloudTTSError.noAPIKey
         for provider in providers {
             guard provider != .appleFallback else { break }
-            do { return try await synthesize(text: safeText, voiceId: voiceId, provider: provider) }
+            do { return try await synthesize(text: safeText, voiceId: voiceId, provider: provider, prefetchID: prefetchID) }
             catch is CancellationError { throw CancellationError() }
             catch { lastError = error; await RunCostLedger.shared.fallback() }
         }
         throw lastError
     }
 
-    private func synthesize(text: String, voiceId: String, provider: CloudTTSProvider) async throws -> Data {
+    private func synthesize(text: String, voiceId: String, provider: CloudTTSProvider, prefetchID: UUID?) async throws -> Data {
         let cacheKey = "\(provider.rawValue):\(voiceId):\(text)"
         if let mem = memoryCache[cacheKey] { await RunCostLedger.shared.cacheHit(memory: true); return mem }
         let diskURL = cacheURL(key: cacheKey)
@@ -194,7 +194,7 @@ actor CloudTTSService {
             let data = provider == .fishAudio
                 ? try await fetchFishAudio(text: text, voiceId: voiceId)
                 : try await fetchElevenLabs(text: text, voiceId: voiceId)
-            await RunCostLedger.shared.ttsNetwork(provider: provider, text: text)
+            await RunCostLedger.shared.ttsNetwork(provider: provider, text: text, prefetchID: prefetchID)
             return data
         }
         if result.joined { await RunCostLedger.shared.dedupJoin() }
