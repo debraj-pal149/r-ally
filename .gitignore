@@ -11,6 +11,7 @@ Secrets.xcconfig
 GoogleService-Info.plist
 **/GoogleService-Info.plist
 auth .p8 key for rally/
+/RevenueCat .p8 key for RALLY/
 
 # Local working notes / agent scratch (not product)
 problem.md
